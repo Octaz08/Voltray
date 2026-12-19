@@ -1,28 +1,78 @@
-# Battery Tray
+<p align="center">
+  <img src="docs/icon.png" width="88" alt="">
+</p>
 
-See the battery level of your wireless headset, mouse, keyboard and controller right on
-the Windows 11 taskbar: one small icon per device, with a pictogram above the percentage.
+<h1 align="center">Battery Tray</h1>
 
-**[Download the latest version](https://github.com/Octaz08/battery-tray-releases/releases/latest)**
+<p align="center">
+  <b>The battery of your headset, mouse, controller and earbuds, right on the Windows 11 taskbar.</b><br>
+  Free, small, and it works offline. No brand software needed.
+</p>
 
-- **White** normal, **amber** 20% or less, **red** 10% or less, **green** charging.
-- Click an icon for a panel with every device, its level and roughly how long it has left.
-- Optional alerts when a battery gets low or a device is fully charged.
-- Follows the Windows light and dark theme. Starts with Windows (you can turn that off).
-- Works offline. It sends nothing unless you turn something on yourself.
+<p align="center">
+  <a href="https://github.com/Octaz08/battery-tray-releases/releases/latest"><img src="docs/download.png" width="312" alt="Download for Windows 11"></a>
+</p>
 
-## Install
+<p align="center">
+  <img src="docs/hero.png" alt="Battery Tray's main window with four devices, and the panel that opens from the taskbar">
+</p>
 
-1. Download `BatteryTraySetup-<version>.exe` from the [latest release](https://github.com/Octaz08/battery-tray-releases/releases/latest).
-2. Run it and click **Install**. It installs for you only, with no admin prompt. Windows
-   SmartScreen may warn because the app isn't signed yet: click **More info**, then **Run anyway**.
+## On your taskbar
 
-Each device gets its own icon on the taskbar. Drag an icon into the `^` menu to hide it,
-and it stays where you put it.
+Each device gets its own small icon with its level, so you know where you stand without
+opening anything. Click an icon for the panel: every device, its level and roughly how long
+it has left.
 
-**To update:** run the new setup. Your settings and icon positions stay.
+- **White** is fine, **amber** is your warning level (20% unless you change it), **red** is
+  10% or less, **green** is charging.
+- Pick the look you like: icon and number, ring, icon and bar, or just one icon for all
+  your devices.
 
-**To remove it:** Settings › Apps › Installed apps › **Battery Tray** › Uninstall.
+<p align="center">
+  <img src="docs/taskbar.png" alt="The four taskbar looks: icon and number, ring, icon and bar, just one icon">
+</p>
+
+## A page for each device
+
+Open Battery Tray to see the last 24 hours and 7 days of each battery, the time it has
+left and when it was last charged. Rename a device, give it its own icon and colour, or
+set its own warning level and sound.
+
+<p align="center">
+  <img src="docs/device.png" alt="A headset's page: battery history, time left, name, icon, colour and alerts">
+</p>
+
+## Alerts that wait for your game
+
+- A Windows notification when a battery gets low and, if you want, when it's charged.
+- **Quiet while a game is full screen**: alerts wait until you're back, unless something is
+  about to die.
+- **In-game overlay**, off until you turn it on: a small battery card on top of your game
+  when one gets low.
+- **Evening check**, also off until you turn it on: one reminder at 22:00 for anything that
+  won't last tomorrow.
+
+<p align="center">
+  <img src="docs/alerts.png" alt="The Alerts page: low battery, games and reminders">
+</p>
+
+## It learns new devices
+
+Not on the list? **Add a device** listens for 30 seconds while you turn your device off and
+on, then asks which number looks like its battery. It only listens: nothing is ever sent to
+your device, and the keys you press are ignored.
+
+<p align="center">
+  <img src="docs/add-a-device.png" alt="Add a device: picking the number that looks like the battery">
+</p>
+
+## Light or dark, like Windows
+
+It follows your Windows theme, or you can pick one.
+
+<p align="center">
+  <img src="docs/theme.png" alt="The main window in dark and light">
+</p>
 
 ## Supported devices
 
@@ -34,18 +84,74 @@ and it stays where you put it.
 | Controllers | Xbox controllers (adapter, cable or Bluetooth), DualSense and DualShock 4 |
 | Bluetooth | Any headset, earbuds, speaker, mouse, keyboard or controller that shows a battery level in Windows Settings (AirPods, Galaxy Buds, JBL and Bose speakers, for example) |
 
-Not on the list? **Add a device** in the app can learn many gaming devices by listening to them (read only).
+Not on the list? **Add a device** can learn many gaming devices by listening to them.
 
-Made for Windows 11 (64-bit).
+## Install
+
+<img src="docs/setup.png" width="330" align="right" alt="The setup's first page">
+
+1. Download `BatteryTraySetup` from the [latest release](https://github.com/Octaz08/battery-tray-releases/releases/latest).
+2. Run it and click **Install**. It installs for you only, with no admin prompt.
+3. Windows SmartScreen may warn because the app isn't signed yet: click **More info**, then
+   **Run anyway**.
+
+Each device's icon goes on the taskbar by itself. Drag an icon into the `^` menu to hide
+it, and it stays where you put it.
+
+**To update:** run the new setup. Your settings and icon positions stay.
+
+**To remove it:** Settings › Apps › Installed apps › **Battery Tray** › Uninstall.
+
+<br clear="right">
 
 ## Privacy
 
-Battery Tray reads battery levels on your PC and keeps them there. Nothing is sent
-anywhere unless you choose to share something under **Help improve Battery Tray** in the
-menu, and each choice asks first. Before anything is sent, folder paths, your user name,
-your PC name and Bluetooth names are removed.
+Battery Tray reads battery levels on your PC and keeps them there. There's no account and
+no ads, and your battery history never leaves your PC.
+
+- Nothing is sent anywhere unless you choose to share something under **Help improve
+  Battery Tray**. Each choice asks first, turns off in one click, and **Delete what this PC
+  sent** erases it.
+- Before anything is sent, folder paths, your user name, your PC name and Bluetooth names
+  are removed.
+- Your devices are only read. Battery Tray never changes their lighting, DPI or settings.
+- No admin rights, no driver, no Windows service.
+
+## Questions
+
+<details>
+<summary><b>Windows says it protected my PC</b></summary>
+
+That's SmartScreen: the app isn't code-signed yet. Click **More info**, then **Run anyway**.
+To check you have the real file, compare its SHA-256 with the one in the release notes
+(`certutil -hashfile BatteryTraySetup-<version>.exe SHA256`).
+</details>
+
+<details>
+<summary><b>Do I need G HUB, SteelSeries GG or Razer Synapse?</b></summary>
+
+No. Battery Tray reads the devices itself. If G HUB is running, it uses G HUB's numbers so
+both always match.
+</details>
+
+<details>
+<summary><b>Will it slow down my games?</b></summary>
+
+No. It's one small program that checks the levels every 20 seconds.
+While a game is full screen, its alerts wait until you're back.
+</details>
+
+<details>
+<summary><b>My device doesn't show up</b></summary>
+
+Try **Add a device** in the main window. If that doesn't find it, right-click an icon and
+choose **Fix a problem…**, or open an [issue](https://github.com/Octaz08/battery-tray-releases/issues)
+with the name of your device.
+</details>
 
 ## Problems or ideas
 
 Right-click an icon and choose **Fix a problem…**, or open an
 [issue](https://github.com/Octaz08/battery-tray-releases/issues).
+
+<sub>Made for Windows 11 (64-bit).</sub>
