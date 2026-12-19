@@ -13,16 +13,16 @@ the Windows 11 taskbar: one small icon per device, with a pictogram above the pe
 
 ## Install
 
-1. Download `battery-tray.exe` from the [latest release](https://github.com/Octaz08/battery-tray-releases/releases/latest).
-2. Put it in a folder you'll keep, for example `Downloads\BatteryTray` or `%LOCALAPPDATA%\BatteryTray`.
-3. Double-click it. Windows SmartScreen may warn because the app isn't signed yet:
-   click **More info**, then **Run anyway**.
+1. Download `BatteryTraySetup-<version>.exe` from the [latest release](https://github.com/Octaz08/battery-tray-releases/releases/latest).
+2. Run it and click **Install**. It installs for you only, with no admin prompt. Windows
+   SmartScreen may warn because the app isn't signed yet: click **More info**, then **Run anyway**.
 
 Each device gets its own icon on the taskbar. Drag an icon into the `^` menu to hide it,
 and it stays where you put it.
 
-**To update:** download the new `battery-tray.exe`, put it in place of the old one and
-start it. Your settings and icon positions stay.
+**To update:** run the new setup. Your settings and icon positions stay.
+
+**To remove it:** Settings › Apps › Installed apps › **Battery Tray** › Uninstall.
 
 ## Supported devices
 
@@ -30,7 +30,11 @@ start it. Your settings and icon positions stay.
 |---|---|
 | SteelSeries | Arctis Nova 7, Nova 5, Nova 3P / 3X, Nova Pro Wireless, Arctis 7+, Arctis 1 / 7 / 9 / Pro Wireless, GameBuds (USB dongle) |
 | Logitech | Mice and keyboards with a Lightspeed, Unifying or Bolt receiver (uses G HUB's numbers when G HUB is running) |
-| Bluetooth | Any headset, mouse, keyboard or controller that shows a battery level in Windows Settings (Xbox and PlayStation controllers, for example) |
+| Razer | Wireless mice and keyboards on their HyperSpeed dongle or cable: Viper, DeathAdder, Basilisk, Cobra, Naga, BlackWidow V3 / V4 HyperSpeed and more |
+| Controllers | Xbox controllers (adapter, cable or Bluetooth), DualSense and DualShock 4 |
+| Bluetooth | Any headset, earbuds, speaker, mouse, keyboard or controller that shows a battery level in Windows Settings (AirPods, Galaxy Buds, JBL and Bose speakers, for example) |
+
+Not on the list? **Add a device** in the app can learn many gaming devices by listening to them (read only).
 
 Made for Windows 11 (64-bit).
 
