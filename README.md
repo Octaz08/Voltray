@@ -1,188 +1,131 @@
-<p align="center">
-  <img src="docs/icon.png" width="88" alt="">
-</p>
+# Voltray
 
-<h1 align="center">Battery Tray</h1>
+The battery of every wireless thing on your desk, in the Windows 11 taskbar: headset, earbuds,
+mouse, keyboard, controller and speaker, whatever the brand. One glance, no app to open.
 
-<p align="center">
-  <b>The battery of your headset, mouse, controller and earbuds, right on the Windows 11 taskbar.</b><br>
-  Free, small, and it works offline. No brand software needed.
-</p>
+Everything stays on your PC. Voltray has no account, no server, no statistics and no
+crash reports. It only goes online if you turn on updates, and then only to ask GitHub for a
+new version.
 
-<p align="center">
-  <a href="https://github.com/Octaz08/battery-tray-releases/releases/latest/download/BatteryTraySetup.exe"><img src="docs/download.png" width="312" alt="Download for Windows 11"></a>
-</p>
+**Download:** [the latest setup](https://github.com/Octaz08/voltray/releases/latest).
+It installs for your user only, with no admin prompt. English and French (it follows Windows,
+or pick one in Settings).
 
-<p align="center">
-  <img src="docs/hero.png" alt="Battery Tray's main window with four devices, and the panel that opens from the taskbar">
-</p>
+**Coming from Battery Tray?** Same app, new name. The setup takes its place and keeps your
+settings, history and "Start with Windows" choice.
 
-## New in 0.17
+## Why use it next to G HUB or SteelSeries GG?
 
-- **[In-game overlay page](#your-batteries-over-your-game)**: set up the overlay on a pretend
-  game screen and see the result as you go.
-- **Rings on the device cards**: each level is a ring with the number inside, and a bolt
-  while it charges.
-- **[Centred taskbar icons](#on-your-taskbar)**: the device's picture now sits right in the
-  middle of its icon, in every look and at every size. Pick it small, medium or large.
-- **[One setup for every version](#install)**: `BatteryTraySetup.exe` always installs the
-  latest version and checks the file before running it.
-- Start Battery Tray again from the Start menu and its main window opens.
+You don't have to choose. Voltray works with them, and without them.
 
-## On your taskbar
+- **Every brand in one place.** G HUB shows Logitech, GG shows SteelSeries, Synapse shows Razer,
+  Windows shows Bluetooth. Voltray shows all of them side by side, in the taskbar, all the
+  time, instead of inside a window you have to open.
+- **The same number as your vendor app.** When G HUB or GG is open, Voltray shows their
+  number, so the two never disagree. It also reads the device itself and tells you if the two
+  differ ("Checked" on the device's page).
+- **Close the vendor app if you want.** When G HUB or GG isn't running, Voltray reads the
+  dongle directly. For Logitech mice that only report a voltage, it learns G HUB's own curve
+  while G HUB runs, so the numbers still match after you close it.
+- **Things vendor apps don't do:** a small overlay over your game when something gets low, a
+  reminder when a game starts to plug in what won't last, alerts that wait until you leave a
+  full-screen game, one notification for several devices instead of a pile, an evening check,
+  and battery health (how many hours a full charge lasts, month by month).
+- **Simple on the surface.** It works with no setup. The taskbar icons, colours, alerts and
+  overlay can all be changed, one click deeper, when you want to.
 
-Each device gets its own small icon with its level, so you know where you stand without
-opening anything. Click an icon for the panel: every device, its level and roughly how long
-it has left.
+## What it reads, and what it does
 
-- **White** is fine, **amber** is your warning level (20% unless you change it), **red** is
-  10% or less, **green** is charging.
-- Pick the look you like: icon and number, ring, icon and bar, or just one icon for all
-  your devices, with the device's picture small, medium or large. It always sits right in
-  the middle of its icon.
+**It reads:**
 
-<p align="center">
-  <img src="docs/taskbar.png" alt="The four taskbar looks: icon and number, ring, icon and bar, just one icon">
-</p>
+- The battery level and charging state of your devices, from their USB dongle or cable, with
+  requests that only ask (the same ones the open-source projects below document). It never
+  sends a device anything that changes it: no lighting, DPI, sleep timer or firmware.
+- What Windows already knows: Bluetooth battery levels (the ones in Settings › Bluetooth &
+  devices) and Xbox controllers.
+- G HUB's and SteelSeries GG's numbers, when they're running, through their local connection on
+  this PC (127.0.0.1). Nothing leaves the PC.
 
-## A page for each device
+**It keeps, on your PC only:**
 
-Open Battery Tray to see the last 24 hours and 7 days of each battery, the time it has
-left and when it was last charged. Rename a device, give it its own icon and colour, or
-set its own warning level and sound.
+- Its settings, in `HKCU\Software\Voltray`.
+- 8 days of battery levels (for the charts) and 24 months of battery health, in
+  `%LOCALAPPDATA%\Voltray`. They are never sent, and never put in a report.
 
-<p align="center">
-  <img src="docs/device.png" alt="A mouse's page: battery history, time left, name, icon, colour and alerts">
-</p>
+**It never:**
 
-## Your batteries over your game
+- Sends anything about you or your devices. There is nothing to opt out of.
+- Asks for admin rights, listens on a network port, or installs a Windows service.
+- Goes online, unless you turn on updates (off by default, it asks first). Then it asks GitHub
+  once a day whether there's a new version, and only installs a download whose SHA-256 matches
+  the one GitHub lists for it.
 
-In a full-screen game you can't see the taskbar, so Battery Tray can show your batteries in
-a corner of the game: a short alert when one gets low, or the levels all the time. It's off
-until you turn it on.
+**When something doesn't work,** Fix a problem… looks for the usual causes on your PC, with a
+button to fix each one, and the
+diagnostics report shows what each device answered. The report has folder paths, your user
+name, your PC name and Bluetooth names removed, so you can paste it in a GitHub issue. You
+decide what to paste; Voltray sends nothing itself.
 
-Set it up on a page with a pretend game screen: pick **Minimal** or **Detailed**, the
-corner, the size and the devices, and the screen shows the result right away. Click a corner
-of the screen to move it there, or **Try it on my screen** to see the real thing.
+**When your device isn't recognised,** My device isn't recognised… shows the few lines that help
+add it (its model, its USB ids, what a scan heard). **Open on GitHub** opens a new issue in your
+browser with those lines filled in (GitHub sees them when the page opens); it's public only once
+you press Submit there.
 
-<p align="center">
-  <img src="docs/overlay.png" alt="The In-game overlay page: a pretend game screen with the overlay in its corner, and its choices">
-</p>
-
-## Alerts that wait for your game
-
-- A Windows notification when a battery gets low and, if you want, when it's charged.
-- **Quiet while a game is full screen**: alerts wait until you're back, unless something is
-  about to die.
-- **Evening check**, also off until you turn it on: one reminder at 22:00 for anything that
-  won't last tomorrow.
-
-<p align="center">
-  <img src="docs/alerts.png" alt="The Alerts page in light: low battery, games and reminders">
-</p>
-
-## It learns new devices
-
-Not on the list? **Add a device** listens for 30 seconds while you turn your device off and
-on, then asks which number looks like its battery. It only listens: nothing is ever sent to
-your device, and the keys you press are ignored.
-
-<p align="center">
-  <img src="docs/add-a-device.png" alt="Add a device: picking the number that looks like the battery">
-</p>
-
-## Light or dark, like Windows
-
-It follows your Windows theme, or you can pick one.
-
-<p align="center">
-  <img src="docs/theme.png" alt="The main window in dark and light">
-</p>
-
-## Supported devices
+## Devices
 
 | Brand | Devices |
 |---|---|
-| SteelSeries | Arctis Nova 7, Nova 5, Nova 3P / 3X, Nova Pro Wireless, Arctis 7+, Arctis 1 / 7 / 9 / Pro Wireless, GameBuds (USB dongle) |
-| Logitech | Mice and keyboards with a Lightspeed, Unifying or Bolt receiver (uses G HUB's numbers when G HUB is running) |
-| Razer | Wireless mice and keyboards on their HyperSpeed dongle or cable: Viper, DeathAdder, Basilisk, Cobra, Naga, BlackWidow V3 / V4 HyperSpeed and more |
-| Controllers | Xbox controllers (adapter, cable or Bluetooth), DualSense and DualShock 4 |
-| Bluetooth | Any headset, earbuds, speaker, mouse, keyboard or controller that shows a battery level in Windows Settings (AirPods, Galaxy Buds, JBL and Bose speakers, for example) |
+| SteelSeries | Arctis Nova 7 / 5 / 3P / Pro Wireless, Arctis 7+ / 7 / 9 / 1 / Pro Wireless, GameBuds; Aerox 3 / 5 / 9 Wireless, Prime Wireless, Rival 3 Wireless, Rival 650 |
+| Logitech | Mice and keyboards on a Lightspeed, Unifying or Bolt receiver or a cable (anything that reports a battery); G533, G535, G633, G635, G733, G933, G935, PRO X Wireless headsets |
+| Razer | Wireless mice and keyboards on HyperSpeed or the cable: Viper, DeathAdder, Basilisk, Cobra, Naga, Orochi, BlackWidow, DeathStalker… |
+| Corsair | VOID / VOID PRO / VOID ELITE Wireless, HS70 Wireless, Virtuoso XT / SE / MAX, VOID Wireless V2, HS80 MAX |
+| HyperX | Cloud II Wireless, Cloud Alpha Wireless, Cloud Alpha 2 Wireless, Cloud III S Wireless, Cloud Flight |
+| ASUS | ROG Chakram, Gladius, Harpe, Keris, Pugio, Spatha, Strix wireless mice, TUF Gaming M4 Wireless, Omni receiver; ROG Azoth, Falchion, Strix Scope keyboards |
+| MCHOSE | M7, L7, A7 V2, A5, K7, G7, G3 mice; X9, R9, V9 headsets; K87, G98 Pro, G75 Pro keyboards |
+| Jabra, Plantronics | Headsets on a Jabra Link 380 / 390 or a Plantronics BT600 adapter |
+| Controllers | Xbox (adapter, cable, Bluetooth), DualSense, DualShock 4, GameSir, FlyDigi, 8BitDo (D-input mode), BEITONG, LeadJoy, ROG Raikiri II |
+| Smaller brands | Endgame Gear, AULA, AJAZZ, EPOMAKER, Royal Kludge, NuPhy, VGN, ATK, Pulsar, LAMZU, Glorious, Keychron and many more |
+| Bluetooth | Any headset, earbuds, speaker, mouse, keyboard or controller whose battery Windows shows |
 
-Not on the list? **Add a device** can learn many gaming devices by listening to them.
+Some of these have only been read the way their protocol is documented, not tried on the real
+device yet: their page in Voltray says "Not confirmed on this model yet". If yours shows a
+wrong level, or isn't found, use **My device isn't recognised…** (right-click the tray icon).
 
-## Install
+A gaming device that isn't listed can often still be read: **Add a device** listens to what it
+sends for 30 seconds (read only) and learns where its battery level is.
 
-<img src="docs/setup.png" width="380" align="right" alt="The setup: Install Battery Tray, with Start with Windows ticked">
+The full list, with how each one is read, is in [app/README.md](app/README.md#supported-devices).
 
-1. [Download `BatteryTraySetup.exe`](https://github.com/Octaz08/battery-tray-releases/releases/latest/download/BatteryTraySetup.exe).
-2. Run it and click **Install**. It gets the latest version from this page, checks it
-   against GitHub's SHA-256 fingerprint, and installs it for you only, with no admin prompt.
-3. Windows SmartScreen may warn because the app isn't signed yet: click **More info**, then
-   **Run anyway**.
+## Thanks
 
-Each device's icon goes on the taskbar by itself. Drag an icon into the `^` menu to hide
-it, and it stays where you put it.
+Voltray reads devices the way these open-source projects documented them:
+[HeadsetControl](https://github.com/Sapd/HeadsetControl) (headsets),
+[Solaar](https://github.com/pwr-Solaar/Solaar) (Logitech HID++),
+[LGSTrayBattery](https://github.com/andyvorld/LGSTrayBattery) (the G HUB connection),
+[openrazer](https://github.com/openrazer/openrazer) (Razer),
+[rivalcfg](https://github.com/flozz/rivalcfg) (SteelSeries mice),
+[G-Helper](https://github.com/seerge/g-helper) (ASUS mice), and the Linux kernel's
+hid-corsair-void driver.
 
-The setup only contacts GitHub when you click **Install**, and sends nothing about you.
-What changed in each version is in the [release notes](https://github.com/Octaz08/battery-tray-releases/releases).
+## Build
 
-**To update:** run `BatteryTraySetup.exe` again. If you already have the latest version, it
-says so. Your settings and icon positions stay.
+| Folder | What it is |
+|---|---|
+| [`app`](app) | The tray app, in Rust. Windows-only code is behind `#[cfg(windows)]`; the rest (parsing, drawing, texts) builds and tests on Linux too |
+| [`installer`](installer) | The setup wizard (NSIS): per user, no admin prompt |
+| [`setup`](setup) | `VoltraySetup.exe`, the small setup that downloads the latest release and checks its SHA-256 before running it |
+| [`scripts`](scripts) | Release builds |
 
-**To remove it:** Settings › Apps › Installed apps › **Battery Tray** › Uninstall.
+```sh
+(cd app && cargo test)                                          # the app's logic, drawing and texts
+(cd app && cargo build --release --target x86_64-pc-windows-gnu)  # cross-compiled from Linux, or on Windows with Rust
+./scripts/build_installer.sh                                    # dist/VoltraySetup-<version>.exe (needs NSIS)
+```
 
-<br clear="right">
+Every behaviour in detail: [app/README.md](app/README.md). To help, add a device or translate:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Privacy
+## License
 
-Battery Tray reads battery levels on your PC and keeps them there. There's no account and
-no ads, and your battery history never leaves your PC.
-
-- Nothing is sent anywhere unless you choose to share something under **Help improve
-  Battery Tray**. Each choice asks first, turns off in one click, and **Delete what this PC
-  sent** erases it.
-- Before anything is sent, folder paths, your user name, your PC name and Bluetooth names
-  are removed.
-- Your devices are only read. Battery Tray never changes their lighting, DPI or settings.
-- No admin rights, no driver, no Windows service.
-
-## Questions
-
-<details>
-<summary><b>Windows says it protected my PC</b></summary>
-
-That's SmartScreen: the app isn't code-signed yet. Click **More info**, then **Run anyway**.
-To check you have the real file, compare its SHA-256 with the one in the release notes
-(`certutil -hashfile BatteryTraySetup.exe SHA256`). The setup then checks the version it
-downloads by itself, and won't run a file that doesn't match.
-</details>
-
-<details>
-<summary><b>Do I need G HUB, SteelSeries GG or Razer Synapse?</b></summary>
-
-No. Battery Tray reads the devices itself. If G HUB is running, it uses G HUB's numbers so
-both always match.
-</details>
-
-<details>
-<summary><b>Will it slow down my games?</b></summary>
-
-No. It's one small program that checks the levels every 20 seconds.
-While a game is full screen, its alerts wait until you're back.
-</details>
-
-<details>
-<summary><b>My device doesn't show up</b></summary>
-
-Try **Add a device** in the main window. If that doesn't find it, right-click an icon and
-choose **Fix a problem…**, or open an [issue](https://github.com/Octaz08/battery-tray-releases/issues)
-with the name of your device.
-</details>
-
-## Problems or ideas
-
-Right-click an icon and choose **Fix a problem…**, or open an
-[issue](https://github.com/Octaz08/battery-tray-releases/issues).
-
-<sub>Made for Windows 11 (64-bit).</sub>
+GPL-3.0: you can use, study, change and share Voltray; a copy you share, changed or not,
+must stay open source under the same license. See [LICENSE](LICENSE).

@@ -1,0 +1,81 @@
+[package]
+name = "voltray"
+version = "0.19.0"
+edition = "2021"
+description = "Headset, mouse and keyboard battery levels in the Windows 11 notification area"
+license = "GPL-3.0-only"
+repository = "https://github.com/Octaz08/voltray"
+
+[dependencies]
+# Talks to Logitech G HUB's local websocket (ws://localhost:9010) to show the
+# same battery percentage G HUB does.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+serde_json = "1"
+# SteelSeries GG's local server (127.0.0.1 only), and updates when the user turns them on
+# (GitHub's releases API and the setup download).
+ureq = { version = "3", default-features = false, features = ["json"] }
+# One-click updates: the downloaded setup must match GitHub's SHA-256.
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+# Pure-Rust Windows backend: no C compiler needed to build.
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+# Same crate, with TLS from Windows itself (SChannel and the Windows certificate store).
+ureq = { version = "3", default-features = false, features = ["json", "native-tls-no-default"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_HiDpi",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_Properties",
+    "Win32_Globalization",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+] }
+# Toasts, and Xbox controller batteries (Windows.Gaming.Input), are WinRT APIs. DirectWrite draws the text. Accessibility is for screen readers.
+windows = { version = "0.101", features = [
+    "UI_Notifications",
+    "Data_Xml_Dom",
+    "Foundation",
+    "Foundation_Collections",
+    "Gaming_Input",
+    "Devices_Power",
+    "System_Power",
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+] }
+# What `windows::core::implement` writes needs it by name.
+windows-core = "0.101"
+
+[dev-dependencies]
+png = "0.18"
+# Design previews on Linux only (an ignored test): text drawn with a system font.
+ab_glyph = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[build-dependencies]
+winresource = "0.1"

@@ -1,0 +1,66 @@
+# Tests and lints every push and pull request, and builds the Windows files.
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Tests, lints, Windows build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis python3-pil
+          rustup toolchain install stable --profile minimal --component clippy --target x86_64-pc-windows-gnu
+          rustup default stable
+      - name: Test the app
+        run: cargo test --locked
+        working-directory: app
+      - name: Test the setup
+        run: cargo test --locked
+        working-directory: setup
+      - name: Lint the app
+        run: cargo clippy --locked --release --target x86_64-pc-windows-gnu -- -D warnings
+        working-directory: app
+      - name: Lint the setup
+        run: cargo clippy --locked --release --target x86_64-pc-windows-gnu -- -D warnings
+        working-directory: setup
+      - name: Build the files people download
+        run: |
+          ./scripts/build_installer.sh
+          ./scripts/build_setup.sh
+      # For trying a change: these aren't releases.
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: VoltraySetup
+          path: dist/VoltraySetup*.exe
+          if-no-files-found: error
+
+  windows:
+    name: Tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the app
+        run: cargo test --locked
+        working-directory: app
+      - name: Test the setup
+        run: cargo test --locked
+        working-directory: setup
