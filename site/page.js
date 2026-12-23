@@ -23,7 +23,7 @@ function cards(){
     const html=a.f();if(old){if(old.dataset.h!==html){old.innerHTML=html;old.dataset.h=html}return}
     const el=document.createElement('div');el.id=id;el.style.order=i;el.innerHTML=html;el.dataset.h=html;$(a.game?'onGame':'onDesktop').append(el)});
   $('quiet').hidden=A.some(a=>a.game&&a.on);
-  $('shottray').innerHTML=mine().map(d=>icon(d.k,d.l,d.chg,'dark','ring',24)).join('');
+  $('shottray').innerHTML=mine().map(d=>trayIcon(d,'dark','ring',24)).join('');
 }
 
 /* battery health */

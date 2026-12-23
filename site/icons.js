@@ -66,3 +66,13 @@ function setBar(kind,n,th,s,scale){const col=tone(th,s),[tc,ta]=TONE[th].track,b
   md=`<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${n}" height="${n}"><rect width="${n}" height="${n}" fill="#fff"/><path d="${bolt(bx,by,h)}" fill="#000" stroke="#000" stroke-width="${n<24?2:n*.09}" stroke-linejoin="round"/></mask>`;m=` mask="url(#${id})"`;b2=`<path d="${bolt(bx,by,h)}" fill="${col}"/>`}
  const[d,b]=solidMarkup(g,x,y,s.chg?TONE[th].n:col),fw=Math.max(bh,R(n*s.lvl/100));
  return wrap(n,`<g${m}>`+b+`<path d="${rr(0,n-bh,n,bh,bh/2)}" fill="${tc}" fill-opacity="${ta}"/><path d="${rr(0,n-bh,fw,bh,bh/2)}" fill="${col}"/></g>`+b2,d+md,scale)}
+/* earbuds with a level each: the ring, or the bar, in two halves. The ring fills from the bottom up. */
+function setTwo(look,n,th,sides,scale){const[tc,ta]=TONE[th].track,cols=sides.map(lvl=>tone(th,{lvl})),c=n/2,isBar=look==='bar',bh=Math.max(2,R(n/9)),room=isBar?n-bh-Math.max(1,R(n/12)):n;
+ const g=solid('earbuds',isBar?room*1.02:IN[n]?IN[n][4]:Math.max(6,(n-2*(n<20?1.5:n<30?2:R(n/12*2)/2))*INF[4]),n%2,true,room%2);
+ let body=cols.map((col,i)=>`<g transform="translate(${(n-g.w)/2} ${(room-g.h)/2})" fill="${col}"><path d="${g.on[2*i]}"/><path d="${g.on[2*i+1]}"/></g>`).join('');
+ if(isBar){const w=(n-2*Math.max(1,R(n/20)))/2;
+  sides.forEach((lvl,i)=>{const x=i?n-w:0;body+=`<path d="${rr(x,n-bh,w,bh,bh/2)}" fill="${tc}" fill-opacity="${ta}"/><path d="${rr(x,n-bh,Math.max(bh,R(w*lvl/100)),bh,bh/2)}" fill="${cols[i]}"/>`})}
+ else{const sw=n<20?1.5:n<30?2:R(n/12*2)/2,r=c-sw/2,start=Math.asin(Math.max(1,R(n/24))/r),span=Math.PI-2*start;
+  sides.forEach((lvl,i)=>{const dir=i?1:-1,at=a=>[c+dir*r*Math.sin(a),c+r*Math.cos(a)],half=part=>P(['M',...at(start),'A',r,r,0,0,i?0:1,...at(start+span*part)]);
+   body+=`<path d="${half(1)}" fill="none" stroke="${tc}" stroke-opacity="${ta}" stroke-width="${sw}"/><path d="${half(lvl/100)}" fill="none" stroke="${cols[i]}" stroke-width="${sw}"/>`})}
+ return wrap(n,body,'',scale)}
