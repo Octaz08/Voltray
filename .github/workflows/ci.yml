@@ -25,8 +25,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64 nsis python3-pil
-          rustup toolchain install stable --profile minimal --component clippy --target x86_64-pc-windows-gnu
-          rustup default stable
+          # A fixed version: a newer clippy's new rules shouldn't fail code that didn't change.
+          rustup toolchain install 1.97.0 --profile minimal --component clippy --target x86_64-pc-windows-gnu
+          rustup default 1.97.0
       - name: Test the app
         run: cargo test --locked
         working-directory: app
