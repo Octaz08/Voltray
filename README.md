@@ -245,10 +245,15 @@ account, and anyone can check what it does.
 <summary><b>My device doesn't show up</b></summary>
 
 Try **Add a device** in the main window. If that doesn't find it, right-click an icon and
-choose **My device isn't recognised…**: it fills in a GitHub issue for you.
+choose **My device isn't recognised…**: it fills in a GitHub issue for you. Not sure what to
+pick? Ask on [Discord](https://discord.gg/wQ2g4DVhbM).
 </details>
 
-## Help make it better
+## Get help, or help make it better
+
+**[Join the Voltray Discord](https://discord.gg/wQ2g4DVhbM)** to ask a question, say how
+your device does, or suggest something. Bugs and devices to add still go on GitHub, so
+nothing gets lost:
 
 - **A device that isn't read, or reads wrong:** **My device isn't recognised…** in the
   tray menu.

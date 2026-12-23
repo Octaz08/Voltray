@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: A question, or just to talk
+    url: https://discord.gg/wQ2g4DVhbM
+    about: Ask on the Voltray Discord.
   - name: A security problem
     url: https://github.com/Octaz08/voltray/security/advisories/new
     about: Report it privately, please.
