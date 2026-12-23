@@ -87,4 +87,5 @@ if(!/Windows/.test(navigator.userAgent)){
   $('copy').onclick=async()=>{try{await navigator.clipboard.writeText('https://voltray.app');$('copy').textContent='Copied'}catch{$('copy').textContent='voltray.app'}};
 }
 onDesk.push(cards,health);cards();health();
+onPixels.push(()=>{tools();gear()});
 }

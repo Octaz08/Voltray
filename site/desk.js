@@ -34,5 +34,6 @@ $('rows').addEventListener('input',e=>{const d=of(e);if(e.target.type==='range')
 $('rows').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=of(e);d.chg=!d.chg;b.setAttribute('aria-pressed',d.chg);b.closest('.row').querySelector('small').textContent=left(d);bar()});
 segment($('look'),v=>{look=v;bar()});segment($('theme'),v=>{theme=v;bar()});
 const now=new Date();$('myclock').textContent=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+onPixels.push(()=>{rows();bar()});
 rows();bar();
 }

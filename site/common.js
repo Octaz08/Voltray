@@ -4,6 +4,12 @@ const $=id=>document.getElementById(id);
 const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
 // Icons are drawn for the exact number of screen pixels they'll cover (as in the app), so edges stay sharp.
 const dots=size=>Math.max(16,Math.round(size*(devicePixelRatio||1)));
+// Zooming, or moving to another screen, changes the number of pixels: draw again, or everything goes soft.
+const onPixels=[];
+let pixels=devicePixelRatio;
+const recheck=()=>{if(devicePixelRatio===pixels)return;pixels=devicePixelRatio;onPixels.forEach(f=>f());watch()};
+const watch=()=>matchMedia(`(resolution:${pixels}dppx)`).addEventListener('change',recheck);
+watch();addEventListener('resize',recheck);
 const box=(size,svg)=>`<span class="ic" style="width:${size}px;height:${size}px">${svg}</span>`;
 const icon=(kind,lvl,chg,theme='dark',look='ring',size=32)=>box(size,(look==='bar'?setBar:set1)(kind,dots(size),theme,{lvl:Math.max(1,Math.round(lvl)),chg},1));
 const plain=(kind,colour,size=32)=>{const n=dots(size),g=solid(kind,n*.9,n%2,true,n%2),[d,b]=solidMarkup(g,(n-g.w)/2,(n-g.h)/2,colour);return box(size,wrap(n,b,d))};

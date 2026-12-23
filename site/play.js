@@ -97,7 +97,7 @@ function draw(){
 function loop(now){raf=0;const dt=Math.min(.033,(now-last)/1000||0);last=now;
   if(mode==='done'){draw();return}
   if(!seen||document.hidden)return;
-  step(dt);draw();raf=requestAnimationFrame(loop)}
+  recheck();step(dt);draw();raf=requestAnimationFrame(loop)}
 const wake=()=>{if(!raf&&seen&&!(calm&&mode==='demo')){last=performance.now();raf=requestAnimationFrame(loop)}};
 
 $('start').onclick=begin;$('again').onclick=begin;
@@ -108,7 +108,7 @@ stage.addEventListener('pointerdown',e=>{if(mode==='play'&&!e.target.closest('.c
 addEventListener('keydown',e=>{if(mode==='play'&&seen&&(e.code==='Space'||e.code==='ArrowUp')){e.preventDefault();if(!e.repeat)jump()}});
 const preview=()=>{const L=[['headset','Headset','About 14 h left',80],['mouse','Mouse','About 40 min left',18],['controller','Controller','Charging',61,1]];
   $('over').innerHTML=size==='min'?`<div class="glass ov-min">${L.map(([k,,,l,g])=>`<div style="color:${colourOf(l,g)}">${icon(k,l,g)}${l}%</div>`).join('')}</div>`:`<div class="glass lines">${L.map(a=>line(...a)).join('')}</div>`};
-const resized=new ResizeObserver(fit);resized.observe(stage);
+const resized=new ResizeObserver(fit);resized.observe(stage);onPixels.push(()=>{fit();shown='';if(mode==='demo')preview()});
 reset();preview();fit();
 const inView=new IntersectionObserver(e=>{seen=e.at(-1).isIntersecting;wake()});inView.observe(stage);
 document.addEventListener('visibilitychange',wake);
