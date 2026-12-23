@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voltray: battery levels for your wireless gear on Windows 11</title>
+<meta name="description" content="Your headset, mouse, keyboard and controller batteries on the Windows 11 taskbar, and over your game. Free, open source, no brand software needed.">
+<meta name="theme-color" content="#FFD91A">
+<link rel="canonical" href="https://voltray.app/">
+<meta property="og:type" content="website"><meta property="og:url" content="https://voltray.app/">
+<meta property="og:title" content="Voltray: don't let your mouse die mid-game">
+<meta property="og:description" content="Battery levels for your wireless gear, on the Windows 11 taskbar and over your game. Free and open source.">
+<meta property="og:image" content="https://voltray.app/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 100 100"><rect width="100" height="100" rx="23" fill="var(--lb,#FFD91A)"/><g stroke-width="3" stroke-linejoin="round" fill="var(--lf,#15130A)" stroke="var(--lf,#15130A)"><path d="M14 24H32L46.500 64L42 78H34Z"/><path d="M62 24H86L74 45H84L48 79L57 54H51Z"/></g></symbol></svg>
+
+<main>
+<section id="stage" aria-label="Voltray, and a game to try it">
+  <canvas id="game" aria-hidden="true"></canvas>
+  <header class="nav wide"><a class="logo" href="#stage"><svg><use href="#mark"/></svg>Voltray</a><nav><a class="big" href="#desk">Try it</a><a class="big" href="#gear">Supported gear</a><a class="big" href="#privacy">Privacy</a><a href="https://github.com/Octaz08/Voltray">GitHub</a><a href="https://discord.gg/wQ2g4DVhbM">Discord</a></nav></header>
+  <div class="pitch wide" id="pitch">
+    <h1>Don't let your mouse die mid-game.</h1>
+    <p>Voltray shows the battery of your headset, mouse, keyboard and controller on the Windows 11 taskbar, and over your game if you want it there. Free and open source.</p>
+    <div class="btns"><button class="btn dark" id="start">Play a round</button><a class="btn line dl" href="https://github.com/Octaz08/Voltray/releases/latest/download/VoltraySetup.exe">Download for Windows 11</a></div>
+  </div>
+  <div class="over" id="over"></div>
+  <div class="end" id="end" role="status" hidden><h2 id="endT"></h2><p id="endP"></p><div class="btns"><button class="btn yellow" id="again">Play again</button><button class="btn ghost" id="swap"></button></div><button class="quit" id="quit">Back to the page</button></div>
+  <div class="ctrl wide">
+    <label class="sw"><input type="checkbox" id="von" checked><i></i><span>Voltray</span></label>
+    <div class="seg" id="ovl" role="group" aria-label="Overlay size"><button aria-pressed="true" data-v="min">Minimal</button><button aria-pressed="false" data-v="det">Detailed</button></div>
+    <p id="hint">Tap or press Space to jump</p>
+  </div>
+</section>
+
+<section id="desk">
+  <div class="wide deskhead"><h2 class="huge">What's on your desk?</h2><p>Tap what you own. Your taskbar builds itself.</p></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="mybar wide" id="mybar"><span class="wins"><i></i><i></i><i></i><i></i></span><span class="tray" id="mytray"></span><span class="clock" id="myclock"></span></div>
+  <div class="tune wide">
+    <div class="opts">
+      <div class="seg" id="look" role="group" aria-label="Icon look"><button data-v="ring" aria-pressed="true">Ring</button><button data-v="bar" aria-pressed="false">Bar</button><button data-v="num" aria-pressed="false">Number</button><button data-v="one" aria-pressed="false">Just one</button></div>
+      <div class="seg" id="theme" role="group" aria-label="Taskbar theme"><button data-v="dark" aria-pressed="true">Dark</button><button data-v="light" aria-pressed="false">Light</button></div>
+    </div>
+    <div class="rows" id="rows"></div>
+    <p class="note">Drag a level, or plug a device in. White is fine, amber is your warning level, red is 10% or less, green is charging. These are sample levels: Voltray reads the real ones on your PC.</p>
+  </div>
+</section>
+
+<section id="alerts" class="band wide">
+  <h2>You decide when it speaks</h2><p class="lead">Switch on what you want and see it on screen. The reminders and the overlay stay off until you ask for them.</p>
+  <div class="two screens">
+    <div><div class="shot"><svg viewBox="0 0 320 240" preserveAspectRatio="none" aria-hidden="true"><path fill="#0a4d8c" d="M0 0H320V240H0Z"/><path fill="#1370c4" d="M0 150C70 90 150 190 320 70V240H0Z"/><path fill="#58aef0" d="M0 205C90 150 190 240 320 150V240H0Z"/></svg><div class="stack" id="onDesktop"></div><div class="tb"><span class="wins"><i></i><i></i><i></i><i></i></span><span class="tray" id="shottray"></span></div></div><h3>On your desktop</h3><div class="switches" data-where="desktop"></div></div>
+    <div><div class="shot game"><svg viewBox="0 0 320 240" preserveAspectRatio="none" aria-hidden="true"><path fill="#372a5c" d="M0 0H320V240H0Z"/><circle cx="235" cy="100" r="44" fill="#ff9a5c"/><path fill="#241c42" d="M0 150L50 95L95 140L150 80L215 150L262 112L320 160V240H0Z"/><path fill="#130f26" d="M0 190C80 160 170 210 320 175V240H0Z"/></svg><div class="stack" id="onGame"></div><p class="quiet" id="quiet">Nothing over your game until you switch it on.</p></div><h3>In your game</h3><div class="switches" data-where="game"></div></div>
+  </div>
+</section>
+
+<section id="health" class="wide">
+  <h2>See a battery wear out, month by month</h2>
+  <div class="hhead"><div><div class="huge" id="hval"></div><p id="hsub"></p></div><div class="picks" id="picks" role="group" aria-label="Device"></div></div>
+  <div class="bars" id="bars"></div>
+  <p class="note">Tap a month. Sample history: yours starts the day you install, and stays on your PC.</p>
+</section>
+
+<section id="brands" class="band wide">
+  <h2>No brand software needed</h2>
+  <p class="lead">Every brand has its own app, and each one shows only its own gear. Voltray reads them all itself, through the receiver, the cable or Bluetooth.</p>
+  <div class="two apps"><div><div class="tools" id="tools"></div><button class="btn dark" id="closeAll">Close them all</button></div>
+  <div class="panel"><header><svg><use href="#mark"/></svg>Voltray</header><div id="all"></div></div></div>
+  <p class="note" id="keep">Want to keep one? Leave it open: Voltray runs next to it. With G HUB open it shows G HUB's own number, so the two never disagree. SteelSeries GG works the same way, for the Arctis Nova 5 and 5X so far.</p>
+</section>
+
+<section id="gear" class="wide">
+  <h2>Is yours on the list?</h2>
+  <p class="lead">Hundreds of models from more than 60 brands, plus anything Bluetooth that Windows shows a battery for.</p>
+  <input type="search" id="q" placeholder="Try Viper, Arctis or DualSense" aria-label="Search the supported gear" autocomplete="off">
+  <div class="seg kinds" id="kinds" role="group" aria-label="Kind of device"></div>
+  <p id="count" role="status"></p>
+  <div class="list" id="list"></div>
+  <button class="btn dark" id="more">Show the whole list</button>
+  <p class="note">Tried on real devices so far: an Arctis Nova 5, a Logitech PRO Wireless, an Xbox controller, a PS5 controller and a Bluetooth keyboard. The others are read the way their protocol is documented and haven't been tried with Voltray yet. <a href="https://github.com/Octaz08/Voltray/issues">Tell us how yours does</a>.</p>
+</section>
+
+<section id="privacy" class="wide">
+  <h2 class="huge">What it sends about you: nothing.</h2>
+  <div class="three">
+    <div><h3>It reads</h3><p>Battery level and charging, with requests that only ask. It doesn't touch your lighting, DPI or firmware.</p></div>
+    <div><h3>It keeps, on your PC</h3><p>Its settings, 8 days of levels and 24 months of battery health.</p></div>
+    <div><h3>It goes online</h3><p>Only if you turn on updates. Then it asks GitHub once a day for a new version.</p></div>
+  </div>
+  <p>No account, no statistics, no crash reports, no admin rights. <a href="https://github.com/Octaz08/Voltray">Every line is on GitHub</a>. This page doesn't track you either: no cookies, no analytics.</p>
+</section>
+
+<section id="install" class="wide">
+  <h2 class="huge">Ready before your next game.</h2>
+  <div class="two">
+    <div><div class="btns"><a class="btn yellow xl dl" href="https://github.com/Octaz08/Voltray/releases/latest/download/VoltraySetup.exe">Download for Windows 11</a></div>
+    <div class="send" id="send" hidden><p>Voltray runs on a Windows 11 PC. Open this address there:</p><div><b>voltray.app</b><button class="btn yellow" id="copy">Copy link</button></div></div>
+    <p class="spec">Free, open source (GPL-3.0). Windows 11, 64-bit. English and French. Updates keep your settings.</p></div>
+    <ol><li><b>Run the setup and click Install.</b> It fetches the latest version from GitHub and checks its fingerprint.</li><li><b>Windows may warn you.</b> The app isn't code-signed yet: click <i>More info</i>, then <i>Run anyway</i>.</li><li><b>Your icons appear on the taskbar.</b> Click one for the panel.</li></ol>
+  </div>
+  <div class="talk"><h3>Something missing, or an idea?</h3><div class="btns"><a class="btn ghost" href="https://discord.gg/wQ2g4DVhbM">Join the Discord</a><a class="btn ghost" href="https://github.com/Octaz08/Voltray">See the code on GitHub</a></div></div>
+</section>
+</main>
+<footer class="wide"><p>Voltray is an independent project, not affiliated with the brands named here. Site hosted by GitHub Pages.</p><nav><a href="https://github.com/Octaz08/Voltray/releases">Releases</a><a href="https://github.com/Octaz08/Voltray/issues">Report a problem</a><a href="https://github.com/Octaz08/Voltray/blob/main/LICENSE">License</a></nav></footer>
+<script src="icons.js"></script><script src="common.js"></script><script src="gear.js"></script><script src="play.js"></script><script src="desk.js"></script><script src="page.js"></script>
+</body></html>
