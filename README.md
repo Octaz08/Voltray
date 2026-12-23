@@ -19,6 +19,11 @@
 </p>
 
 <p align="center">
+  <a href="docs/voltray.mp4"><img src="docs/video.webp" alt="Voltray in 15 seconds: a headset at 80%, a controller at 61%, a keyboard at 42% and a mouse at 18%, side by side on the taskbar"></a><br>
+  <sub><a href="docs/voltray.mp4">Watch it with sound</a> (15 seconds)</sub>
+</p>
+
+<p align="center">
   <img src="docs/hero.webp" alt="Voltray's main window with four devices, and the panel that opens from the taskbar">
 </p>
 
