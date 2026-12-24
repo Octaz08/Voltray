@@ -11,7 +11,7 @@ const D=[
  ['earbuds','Earbuds','#FF9AD0',45,.06,['Arctis GameBuds','AirPods','Galaxy Buds','Bluetooth earbuds']],
  ['speaker','Speaker','#FFD91A',35,.12,['JBL speaker','Bose speaker','Bluetooth speaker']]
 ].map(([k,n,c,l,h,m],i)=>({k,n,c,l,h,m,sel:0,own:i<2,chg:false}));
-// GameBuds give a level for each side; the lower one counts for everything else, as in the app
+// GameBuds and AirPods (the first two) give a level for each side; the lower one counts for everything else, as in the app
 D[4].two=D[4].sides=[85,45];
 gearOnDesk=()=>D.filter(d=>d.own);
 let look='ring',theme='dark';
@@ -32,7 +32,7 @@ function rows(){
 }
 $('tiles').onclick=e=>{const b=e.target.closest('.tile');if(!b)return;const d=D[b.dataset.i];d.own=!d.own;rows();bar()};
 const of=e=>D[e.target.closest('.row').dataset.i];
-$('rows').addEventListener('input',e=>{const d=of(e);if(e.target.type==='range'){const v=+e.target.value;if(d.two){d.two[e.target.dataset.side]=v;d.l=Math.min(...d.two)}else d.l=v;const r=e.target.closest('.row');r.querySelector('b').textContent=d.l+'%';r.querySelector('small').textContent=left(d);bar()}else{d.sel=+e.target.value;if(d.sides){d.two=d.sel?null:d.sides;if(d.two)d.l=Math.min(...d.two);rows();bar();$('model-'+d.k).focus()}}});
+$('rows').addEventListener('input',e=>{const d=of(e);if(e.target.type==='range'){const v=+e.target.value;if(d.two){d.two[e.target.dataset.side]=v;d.l=Math.min(...d.two)}else d.l=v;const r=e.target.closest('.row');r.querySelector('b').textContent=d.l+'%';r.querySelector('small').textContent=left(d);bar()}else{d.sel=+e.target.value;if(d.sides){d.two=d.sel>1?null:d.sides;if(d.two)d.l=Math.min(...d.two);rows();bar();$('model-'+d.k).focus()}}});
 $('rows').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=of(e);d.chg=!d.chg;b.setAttribute('aria-pressed',d.chg);b.closest('.row').querySelector('small').textContent=left(d);bar()});
 segment($('look'),v=>{look=v;bar()});segment($('theme'),v=>{theme=v;bar()});
 const now=new Date();$('myclock').textContent=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');

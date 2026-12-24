@@ -4,6 +4,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod a11y;
+mod airpods;
 mod ask;
 /// "Start with Windows" under both names, shared with the online setup.
 #[path = "../../setup/src/autostart.rs"]
@@ -19,12 +20,14 @@ mod curve;
 mod dwrite;
 mod gg;
 mod ghub;
+mod guess;
 mod icon;
 mod logitech;
 /// The logo's shape, shared with the online setup.
 #[path = "../../setup/src/logo.rs"]
 mod logo;
 mod look;
+mod discord;
 mod estimate;
 mod health;
 mod history;
@@ -33,6 +36,11 @@ mod i18n;
 #[path = "../../setup/src/langs.rs"]
 mod langs;
 mod fr;
+mod de;
+mod es;
+mod pl;
+mod pt_br;
+mod zh_hans;
 mod hub_draw;
 mod hub_model;
 mod model;
@@ -51,9 +59,11 @@ mod razer;
 mod recipe;
 mod scan;
 mod found;
+mod unread;
 mod fix;
 mod scrub;
 mod steelseries;
+mod store;
 mod taskbar;
 mod tried;
 mod toast_xml;
@@ -139,6 +149,9 @@ fn main() {
         return;
     }
     if let Some(dir) = &opts.snapshot {
+        if let Some(code) = &opts.lang {
+            i18n::speak(code);
+        }
         let dir = std::path::Path::new(dir);
         let mut report = panel::snapshot(dir, opts.scale);
         report.push_str(&icon::snapshot(dir));

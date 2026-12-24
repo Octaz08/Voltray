@@ -11,6 +11,7 @@ use crate::found::{self, HidInfo};
 use crate::hub_model::{Device, Found};
 use crate::i18n::{pct, tr, trf};
 use crate::model::Kind;
+use crate::unread::{BtInfo, Unread, Why};
 use crate::{catalog, logitech, playstation, razer, scan, scrub, steelseries};
 
 /// "It's not in this list".
@@ -19,6 +20,8 @@ const NEW_ISSUE: &str = "https://github.com/Octaz08/voltray/issues/new";
 /// The issue template that gives the "new device" label (.github/ISSUE_TEMPLATE):
 /// a `labels` parameter only works for people who can label issues.
 const TEMPLATE: &str = "new-device.md";
+/// "It works on mine", with its own label.
+const WORKS_TEMPLATE: &str = "works.md";
 /// Windows opens links up to 2083 characters.
 pub const LINK_MAX: usize = 2000;
 
@@ -58,6 +61,8 @@ impl Problem {
 #[derive(Clone, Debug, Default)]
 pub struct Pc {
     pub hid: Vec<HidInfo>,
+    /// The connected Bluetooth devices without a level.
+    pub bt: Vec<BtInfo>,
     /// The brands' own apps that are running (names from `VENDOR_APPS`).
     pub apps: Vec<&'static str>,
     /// "Windows 11 24H2".
@@ -86,12 +91,12 @@ pub fn vendor_app(exe: &str) -> Option<&'static str> {
 
 /// This PC now. The running programs are only compared with `VENDOR_APPS`.
 #[cfg(windows)]
-pub fn pc(hid: Vec<HidInfo>) -> Pc {
+pub fn pc(hid: Vec<HidInfo>, bt: Vec<BtInfo>) -> Pc {
     let mut apps: Vec<&'static str> = crate::winutil::running().iter().filter_map(|exe| vendor_app(exe)).collect();
     apps.sort_unstable();
     apps.dedup();
     let (user, pc) = crate::help::names();
-    Pc { hid, apps, windows: crate::winutil::windows_version(), user, pc }
+    Pc { hid, bt, apps, windows: crate::winutil::windows_version(), user, pc }
 }
 
 /// What the person picked, and what a scan heard.
@@ -278,20 +283,126 @@ fn report(state: &State, unread: &[Found], devices: &[Device], pc: &Pc) -> (Stri
             rows.push(("Scan", lines.join("; ")));
         }
     }
-    let windows = if pc.windows.is_empty() { String::new() } else { format!(", {}", pc.windows) };
-    rows.push(("App", format!("Voltray {}{windows}", env!("CARGO_PKG_VERSION"))));
+    rows.push(("App", app(pc)));
     let title = match (name.is_empty(), ids) {
         (true, _) => format!("{starts}: (its name)"),
         (false, Some((v, p))) => format!("{starts}: {name} ({v:04x}:{p:04x})"),
         (false, None) => format!("{starts}: {name}"),
     };
-    // Too long for a link: the longest line gives way, on the page too.
-    while link(&title, &rows).len() > LINK_MAX {
+    shorten(&title, &mut rows);
+    (title, rows)
+}
+
+/// Too long for a link: the longest line gives way, on the page too.
+fn shorten(title: &str, rows: &mut [(&'static str, String)]) {
+    while link(title, rows).len() > LINK_MAX {
         let Some(r) = rows.iter_mut().max_by_key(|r| r.1.len()).filter(|r| r.1.chars().count() > 24) else { break };
         let keep = r.1.trim_end_matches('\u{2026}').chars().count() - 16;
         r.1 = r.1.chars().take(keep).collect::<String>() + "\u{2026}";
     }
-    (title, rows)
+}
+
+/// "Help add this device": a connected device without a level, ready to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Help {
+    pub device: Unread,
+    /// Brand and model, as typed.
+    pub typed: String,
+    /// It has an interface Voltray may listen to.
+    pub can_scan: bool,
+    pub scanned: bool,
+    pub with_scan: bool,
+    pub listening: Option<(u32, u32)>,
+    pub copied: bool,
+    /// What gets posted, in English: (what, value).
+    pub rows: Vec<(&'static str, String)>,
+    pub title: String,
+}
+
+impl Help {
+    /// GitHub's "New issue" page, filled in.
+    pub fn link(&self) -> String {
+        issue(TEMPLATE, &self.title, &body(&self.rows, "Help add it"))
+    }
+
+    /// The same lines, for Discord.
+    pub fn plain(&self) -> String {
+        lines(&self.title, &self.rows)
+    }
+}
+
+/// The page and the text for one of them; None once it's gone. A Bluetooth
+/// name and address are never in it: the owner types what the device is.
+pub fn help(key: &str, typed: &str, state: &State, unread: &[Unread], pc: &Pc) -> Option<Help> {
+    let device = unread.iter().find(|u| u.key == key)?.clone();
+    let kind = device.kind.en().to_lowercase();
+    let own = clean(typed, pc);
+    let mut rows = vec![
+        (
+            "Device",
+            match own.as_str() {
+                "" => "(write its brand and model here)".into(),
+                // The name filled in from USB, left as it was.
+                o if !device.bluetooth() && o == clean(&device.name, pc) => format!("{own} (its USB name)"),
+                _ => format!("{own} (typed by its owner)"),
+            },
+        ),
+        ("Kind", kind.clone()),
+    ];
+    let mut number = String::new();
+    let mut ids = ids_for(key, &pc.hid);
+    let interfaces = |mut all: Vec<(u16, u16)>| {
+        all.sort_unstable();
+        all.dedup();
+        all.iter().take(12).map(|(a, b)| format!("{a:04x}:{b:04x}")).collect::<Vec<_>>().join(", ")
+    };
+    let brand = |v: u16| found::vendor_name(v).map(|b| format!(" ({})", b.split(" (").next().unwrap_or(b))).unwrap_or_default();
+    if let Some(b) = pc.bt.iter().find(|b| key == format!("bt:{}", b.addr)) {
+        let radio = match (b.classic, b.low_energy) {
+            (true, true) => "Classic and Low Energy",
+            (false, true) => "Low Energy",
+            _ => "Classic",
+        };
+        rows.push(("Connection", format!("Bluetooth {radio}, connected")));
+        rows.push(("IDs", match b.ids {
+            Some(i) if i.usb => {
+                ids = Some((i.vid, i.pid));
+                format!("{:04x}:{:04x}{}", i.vid, i.pid, brand(i.vid))
+            }
+            Some(i) => format!("{:04x}:{:04x} (Bluetooth's list of makers)", i.vid, i.pid),
+            None => "none given".into(),
+        }));
+        number = b.ids.map(|i| format!(" ({:04x}:{:04x})", i.vid, i.pid)).unwrap_or_default();
+        rows.push(("Windows' level", "none".into()));
+        rows.push(("Battery service", if b.has_battery_service() { "yes" } else { "no" }.into()));
+        rows.push(("Services", b.services_line()));
+        if !b.hid.is_empty() {
+            rows.push(("Interfaces", interfaces(b.hid.clone())));
+        }
+    } else if let Some((v, p)) = ids {
+        rows.push(("Connection", "USB".into()));
+        rows.push(("IDs", format!("{v:04x}:{p:04x}{}", brand(v))));
+        number = format!(" ({v:04x}:{p:04x})");
+        let same = || pc.hid.iter().filter(|h| (h.vid, h.pid) == (v, p));
+        let name = same().map(|h| clean(&h.product, pc)).find(|n| !n.is_empty());
+        rows.push(("USB name", name.unwrap_or_else(|| "none".into())));
+        rows.push(("Interfaces", interfaces(same().map(|h| (h.usage_page, h.usage)).collect())));
+        if device.why == Why::Silent {
+            rows.push(("In Voltray", "known, but it doesn't answer".into()));
+        }
+    }
+    if let Some(app) = ids.and_then(|(v, _)| VENDOR_APPS.iter().find(|a| a.0.contains(&v))) {
+        rows.push(("Vendor app", format!("{} {}", app.1, if pc.apps.contains(&app.1) { "running" } else { "not running" })));
+    }
+    let scan = state.scan.as_ref().filter(|(k, _)| k == key);
+    if let Some((_, heard)) = scan.filter(|_| state.with_scan) {
+        rows.push(("Scan", heard.join("; ")));
+    }
+    rows.push(("App", app(pc)));
+    let title = format!("New device: {}{number}", if own.is_empty() { format!("(brand and model of the {kind})") } else { own });
+    shorten(&title, &mut rows);
+    let can_scan = !device.bluetooth() && ids.is_some_and(|(v, p)| pc.hid.iter().any(|h| (h.vid, h.pid) == (v, p) && h.usage_page >= 0xff00));
+    Some(Help { device, typed: typed.into(), can_scan, scanned: scan.is_some(), with_scan: state.with_scan, listening: state.listening, copied: state.copied, rows, title })
 }
 
 /// The USB devices that could be the one missing: they talk to an app of
@@ -312,19 +423,91 @@ fn others(listed: &[(u16, u16)], pc: &Pc) -> Vec<String> {
     out.iter().take(6).map(|(v, p, n)| format!("{v:04x}:{p:04x} {n}").trim_end().to_string()).collect()
 }
 
-/// The text of the issue.
-pub fn body(rows: &[(&'static str, String)]) -> String {
+/// Where a "Yes, this level is right" was taken.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shared {
+    GitHub,
+    /// Copied, to paste there.
+    Discord,
+}
+
+/// After Yes to "Is this level right?": what's shared if they choose to, the
+/// lines on the page and nothing else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Works {
+    /// The device it's about.
+    pub key: String,
+    pub title: String,
+    pub rows: Vec<(&'static str, String)>,
+    pub shared: Option<Shared>,
+}
+
+impl Works {
+    /// GitHub's "New issue" page, filled in.
+    pub fn link(&self) -> String {
+        issue(WORKS_TEMPLATE, &self.title, &body(&self.rows, "Is this level right?"))
+    }
+
+    /// The same lines, for Discord.
+    pub fn plain(&self) -> String {
+        lines(&self.title, &self.rows)
+    }
+}
+
+/// The report for a level that's right.
+pub fn works(d: &Device, pc: &Pc) -> Works {
+    let model = if d.key.starts_with("ps:") || !named_by_owner(&d.key, &d.source) {
+        clean(&d.model, pc)
+    } else if d.buds.is_some() {
+        "AirPods or Beats (write which ones here)".into()
+    } else {
+        format!("{} {}", if d.kind == Kind::Controller { "Xbox" } else { "Bluetooth" }, d.kind.en().to_lowercase())
+    };
+    let mut rows = vec![("Device", model.clone())];
+    let ids = ids_for(&d.key, &pc.hid);
+    if let Some((v, p)) = ids {
+        let brand = found::vendor_name(v).map(|b| format!(" ({})", b.split(" (").next().unwrap_or(b))).unwrap_or_default();
+        rows.push(("IDs", format!("{v:04x}:{p:04x}{brand}")));
+    }
+    let say = |level: u8, charging: bool| format!("{level}%{}", if charging { ", charging" } else { "" });
+    let level = match d.buds {
+        Some(b) => [("left", b.left), ("right", b.right), ("case", b.case)]
+            .iter()
+            .filter_map(|(side, s)| s.map(|s| format!("{side} {}", say(s.level, s.charging))))
+            .collect::<Vec<_>>()
+            .join("; "),
+        None => d.level.map(|l| say(l, d.charging)).unwrap_or_default(),
+    };
+    rows.push(("Level", format!("{level}, looks right")));
+    rows.push(("Read through", clean(&d.source, pc)));
+    rows.push(("App", app(pc)));
+    let id = ids.map(|(v, p)| format!(" ({v:04x}:{p:04x})")).unwrap_or_default();
+    Works { key: d.key.clone(), title: format!("Works: {model}{id}"), rows, shared: None }
+}
+
+/// "Voltray 0.19.0, Windows 11 24H2".
+fn app(pc: &Pc) -> String {
+    let windows = if pc.windows.is_empty() { String::new() } else { format!(", {}", pc.windows) };
+    format!("Voltray {}{windows}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The text of the issue. `from` is what made it, as Voltray names it.
+fn body(rows: &[(&'static str, String)], from: &str) -> String {
     let mut s = String::new();
     for (what, value) in rows {
         s += &format!("**{what}:** {value}\n");
     }
-    s + "\nMade by \"My device isn't recognised\" in Voltray. Anything to add? Write it here."
+    s + &format!("\nMade by \"{from}\" in Voltray. Anything to add? Write it here.")
 }
 
 /// What "Copy" copies: the title and the lines, plain.
 pub fn plain(v: &View) -> String {
-    let mut s = format!("{}\n\n", v.title);
-    for (what, value) in &v.rows {
+    lines(&v.title, &v.rows)
+}
+
+fn lines(title: &str, rows: &[(&'static str, String)]) -> String {
+    let mut s = format!("{title}\n\n");
+    for (what, value) in rows {
         s += &format!("{what}: {value}\n");
     }
     s
@@ -332,7 +515,11 @@ pub fn plain(v: &View) -> String {
 
 /// GitHub's "New issue" page, filled in.
 pub fn link(title: &str, rows: &[(&'static str, String)]) -> String {
-    format!("{NEW_ISSUE}?template={TEMPLATE}&title={}&body={}", encode(title), encode(&body(rows)))
+    issue(TEMPLATE, title, &body(rows, "My device isn't recognised"))
+}
+
+fn issue(template: &str, title: &str, body: &str) -> String {
+    format!("{NEW_ISSUE}?template={template}&title={}&body={}", encode(title), encode(body))
 }
 
 fn encode(s: &str) -> String {
@@ -386,6 +573,32 @@ pub fn sample(devices: &[Device]) -> View {
     view(&state, &[found], devices, &pc)
 }
 
+/// Four connected devices without a level, one of each sort, for previews;
+/// and "Help add this device" on the first.
+#[cfg(any(windows, test))]
+pub fn sample_unread() -> (Vec<Unread>, Help) {
+    let bt = BtInfo {
+        addr: "A1B2C3D4E5F6".into(),
+        name: "Soundwave Air 2".into(),
+        classic: true,
+        ids: Some(crate::unread::Ids { vid: 0x1234, pid: 0x5678, usb: true }),
+        services: ["110b", "111e", "1101", "9b26d8c0-a8ed-440b-95b0-c4714a518bcc"].map(String::from).to_vec(),
+        ..BtInfo::default()
+    };
+    let unread: Vec<Unread> = [
+        ("bt:A1B2C3D4E5F6", "Soundwave Air 2", Kind::Earbuds, Why::Unknown),
+        ("hid:258a:0150", "Gaming KB", Kind::Keyboard, Why::Unsure),
+        ("bt:A1B2C3D4E5F7", "Kitchen speaker", Kind::Speaker, Why::NoLevel),
+        ("hid:1532:00c1", "Razer Viper V3 Pro", Kind::Mouse, Why::Silent),
+    ]
+    .map(|(key, name, kind, why)| Unread { key: key.into(), name: name.into(), kind, why, hidden: false })
+    .to_vec();
+    let hid = [(1, 6), (0xff00, 1)].map(|(usage_page, usage)| HidInfo { vid: 0x258a, pid: 0x0150, usage_page, usage, product: "Gaming KB".into() });
+    let pc = Pc { hid: hid.to_vec(), bt: vec![bt], windows: "Windows 11 24H2".into(), ..Pc::default() };
+    let help = help(&unread[0].key, "Soundwave Air 2", &State::default(), &unread, &pc).unwrap();
+    (unread, help)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +620,7 @@ mod tests {
                 hid(0x0b05, 0x19af, 0xff72, 0xa1, "AURA LED Controller"),
                 hid(0x1234, 0x0001, 0x0001, 6, "Office keyboard"),
             ],
+            bt: vec![crate::unread::tests::earbuds()],
             apps: vec!["SteelSeries GG"],
             windows: "Windows 11 24H2".into(),
             user: "Camille".into(),
@@ -466,7 +680,7 @@ mod tests {
     fn nothing_personal_goes_out() {
         for key in ["hid:1b1c:0aff", "ss:2232", "bt:a1b2c3d4e5f6", NOT_LISTED] {
             let v = picked(key);
-            let all = format!("{} {} {}", v.title, body(&v.rows), plain(&v)).to_lowercase();
+            let all = format!("{} {} {}", v.title, body(&v.rows, ""), plain(&v)).to_lowercase();
             assert!(!v.rows.is_empty() && !all.contains("camille") && !all.contains("a1b2c3"), "{all}");
         }
         // A Bluetooth name is its owner's: only the kind of device is told.
@@ -552,5 +766,86 @@ mod tests {
         assert_eq!(vendor_app("SteelSeriesGGClient.exe"), Some("SteelSeries GG"));
         assert_eq!(vendor_app("lghub_agent.exe"), Some("Logitech G HUB"));
         assert_eq!(vendor_app("firefox.exe"), None);
+    }
+
+    /// What's shared after Yes: the model and the level, never a name.
+    #[test]
+    fn a_level_thats_right() {
+        let mut pc = pc();
+        pc.hid.push(hid(razer::VID, 0x00c1, 1, 2, "Razer Viper V3 Pro"));
+        let mut d = device("rz:razer viper v3 pro", Kind::Mouse, "Razer Viper V3 Pro", Some(62), true, false);
+        d.source = "Razer (dongle)".into();
+        d.e.name = "Camille's mouse".into();
+        let w = works(&d, &pc);
+        assert_eq!(w.title, "Works: Razer Viper V3 Pro (1532:00c1)");
+        let app = format!("Voltray {}, Windows 11 24H2", env!("CARGO_PKG_VERSION"));
+        let want = [("Device", "Razer Viper V3 Pro"), ("IDs", "1532:00c1 (Razer)"), ("Level", "62%, looks right"), ("Read through", "Razer (dongle)"), ("App", app.as_str())];
+        assert_eq!(w.rows.iter().map(|(a, b)| (*a, b.as_str())).collect::<Vec<_>>(), want);
+        let link = w.link();
+        assert!(link.starts_with("https://github.com/Octaz08/voltray/issues/new?template=works.md&title=Works%3A%20Razer") && link.len() < LINK_MAX, "{link}");
+        assert!(w.plain().starts_with("Works: Razer Viper V3 Pro (1532:00c1)\n\nDevice: Razer Viper V3 Pro\n"));
+
+        // Names their owner may have picked stay out.
+        let mut air = device("bt:a1b2c3d4e5f6", Kind::Earbuds, "Camille's AirPods Pro", Some(65), true, false);
+        air.source = "Bluetooth".into();
+        let side = |level, charging| Some(crate::model::Side { level, charging });
+        air.buds = Some(crate::model::Buds { left: side(70, false), right: side(65, true), case: None });
+        let w = works(&air, &pc);
+        assert_eq!(w.title, "Works: AirPods or Beats (write which ones here)");
+        assert_eq!(w.rows[1], ("Level", "left 70%; right 65%, charging, looks right".to_string()));
+        let mut pad = device("xb:1", Kind::Controller, "Camille's pad", Some(50), true, false);
+        pad.source = crate::xbox::SOURCE_WIRELESS.into();
+        for w in [w, works(&pad, &pc)] {
+            let all = format!("{} {}", w.plain(), w.link());
+            assert!(!all.contains("Camille") && !all.contains("CAMILLE") && !all.contains("a1b2c3"), "{all}");
+        }
+        assert_eq!(works(&pad, &pc).title, "Works: Xbox controller");
+        let mut ds4 = device("ps:dualshock 4", Kind::Controller, "DualShock 4", Some(50), true, true);
+        ds4.source = "Bluetooth".into();
+        assert_eq!(works(&ds4, &pc).rows[0].1, "DualShock 4");
+    }
+
+    /// The text alone has to be enough to work on the device, and hold nobody's name.
+    #[test]
+    fn help_with_a_bluetooth_device() {
+        let pc = pc();
+        let unread = crate::unread::bluetooth(&pc.bt, &[], &[]);
+        let key = unread[0].key.clone();
+        let h = help(&key, "", &State::default(), &unread, &pc).unwrap();
+        assert_eq!(h.title, "New device: (brand and model of the headset) (1234:5678)");
+        let all = format!("{} {} {}", h.title, h.plain(), body(&h.rows, "")).to_lowercase();
+        assert!(!all.contains("camille") && !all.contains("a1b2c3"), "{all}");
+        let h = help(&key, "Soundwave Air 2 (Camille)", &State::default(), &unread, &pc).unwrap();
+        assert_eq!(h.title, "New device: Soundwave Air 2 ((user)) (1234:5678)");
+        let row = |what: &str| h.rows.iter().find(|r| r.0 == what).map(|r| r.1.as_str());
+        assert_eq!(row("Connection"), Some("Bluetooth Classic, connected"));
+        assert_eq!(row("Windows' level"), Some("none"));
+        assert_eq!(row("Battery service"), Some("no"));
+        assert_eq!(row("Services"), Some("serial (1101), sound (110b), calls (111e), its maker's own 9b26d8c0-a8ed-440b-95b0-c4714a518bcc"));
+        assert!(!h.can_scan);
+        assert!(h.link().len() <= LINK_MAX && h.link().contains("template=new-device.md"));
+        // Disconnected since.
+        assert!(help(&key, "", &State::default(), &[], &pc).is_none());
+        // A USB name nobody changed isn't said to be typed.
+        let (all, _) = sample_unread();
+        let usb = all.iter().find(|u| !u.bluetooth()).unwrap();
+        let said = |typed: &str| help(&usb.key, typed, &State::default(), &all, &pc).unwrap().rows[0].1.clone();
+        assert_eq!(said(&usb.name), format!("{} (its USB name)", usb.name));
+        assert_eq!(said("Keyz Elite"), "Keyz Elite (typed by its owner)");
+    }
+
+    #[test]
+    fn help_with_a_usb_device() {
+        let pc = pc();
+        let unread = crate::unread::usb(&pc.hid, &[(0x1038, 0x2232)], &[], &[]);
+        let key = "hid:1b1c:0aff";
+        let state = State { scan: Some((key.into(), vec!["report 01".into()])), ..State::default() };
+        let h = help(key, "Corsair HS75 XB Wireless", &state, &unread, &pc).unwrap();
+        let row = |what: &str| h.rows.iter().find(|r| r.0 == what).map(|r| r.1.as_str());
+        assert_eq!(row("IDs"), Some("1b1c:0aff (Corsair)"));
+        assert_eq!(row("USB name"), Some("CORSAIR HS75 XB Wireless"));
+        assert_eq!(row("Interfaces"), Some("000c:0001, ff42:0001, ffc5:0001"));
+        assert_eq!(row("Vendor app"), Some("Corsair iCUE not running"));
+        assert!(h.can_scan && h.scanned && row("Scan") == Some("report 01"));
     }
 }

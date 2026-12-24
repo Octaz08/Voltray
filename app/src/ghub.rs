@@ -8,6 +8,7 @@
 //! uses: GET /devices/list, then GET /battery/<id>/state for each device.
 
 use crate::model::{clamp_pct, Kind, Reading, Status};
+use crate::tried::short;
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -80,6 +81,15 @@ pub fn parse_battery(v: &Value) -> Status {
         },
         _ => Status::Offline,
     }
+}
+
+/// Is this device, read from its receiver, one that G HUB doesn't have? It
+/// names some differently, so a gaming mouse is its own as soon as it has a
+/// mouse. One on an `office` receiver isn't, unless the names agree.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn lacks(ghub: &[Reading], name: &str, kind: Kind, office: bool) -> bool {
+    let named = ghub.iter().any(|g| short(&g.name) == short(name));
+    !named && (office || !ghub.iter().any(|g| g.kind == kind))
 }
 
 /// Double-check G HUB's readings against the receiver's own (`logitech::poll`
@@ -187,6 +197,19 @@ mod tests {
     fn r(key: &str, kind: Kind, level: Option<u8>, source: &'static str) -> Reading {
         let status = level.map_or(Status::Offline, |level| Status::Online { level, charging: false });
         Reading { key: key.into(), kind, name: key.into(), status, source, buds: None, check: None }
+    }
+
+    #[test]
+    fn devices_g_hub_does_not_have() {
+        let mouse = [r("Logitech PRO WIRELESS", Kind::Mouse, Some(76), "Logitech G HUB")];
+        // An MX keyboard and an MX mouse on their own receiver.
+        assert!(lacks(&mouse, "Logitech MX Keys", Kind::Keyboard, true));
+        assert!(lacks(&mouse, "Logitech MX Master 3S", Kind::Mouse, true));
+        // The same mouse, under another name or on its cable, isn't shown twice.
+        assert!(!lacks(&mouse, "Logitech G Pro Wireless Gaming Mouse", Kind::Mouse, true));
+        assert!(!lacks(&mouse, "Logitech PRO X", Kind::Mouse, false));
+        // A gaming keyboard G HUB doesn't list.
+        assert!(lacks(&mouse, "Logitech G915", Kind::Keyboard, false));
     }
 
     #[test]

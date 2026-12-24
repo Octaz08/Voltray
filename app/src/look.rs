@@ -91,7 +91,7 @@ pub struct Look {
     pub start_below: u8,
     /// A one-off reminder ("Remind me at 22:00"), in minutes since 1970, UTC.
     pub remind_at: Option<u32>,
-    /// The app's language: Windows' (the default), English or French.
+    /// The app's language: Windows' (the default) or one of `langs::LANGS`.
     pub language: Language,
 }
 
@@ -284,7 +284,12 @@ fn parse_order(s: &str) -> Vec<String> {
 
 #[cfg(windows)]
 pub fn load() -> Look {
-    Look::from_values(crate::winutil::get_setting, crate::winutil::get_text(ORDER))
+    let mut look = Look::from_values(crate::winutil::get_setting, crate::winutil::get_text(ORDER));
+    if crate::store::packaged() {
+        // The Store does the updates.
+        look.updates = Updates::Off;
+    }
+    look
 }
 
 #[cfg(windows)]

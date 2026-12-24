@@ -110,6 +110,11 @@ Var Dark
 ; is in, or the first. How to add one: CONTRIBUTING.md.
 !include /CHARSET=UTF8 "lang\en.nsh"
 !include /CHARSET=UTF8 "lang\fr.nsh"
+!include /CHARSET=UTF8 "lang\de.nsh"
+!include /CHARSET=UTF8 "lang\es.nsh"
+!include /CHARSET=UTF8 "lang\pt-br.nsh"
+!include /CHARSET=UTF8 "lang\pl.nsh"
+!include /CHARSET=UTF8 "lang\zh-hans.nsh"
 
 Function .onInit
   StrCpy $WelcomeTitle "$(NEW_TITLE)"

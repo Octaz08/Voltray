@@ -5,13 +5,14 @@
 pub use crate::estimate::duration_text;
 use crate::catalog::never_says_charging;
 use crate::estimate::{amount, left_text};
-use crate::i18n::{pct, tr, trf};
+use crate::i18n::{lower_first, pct, tr, trf};
 use crate::health::{self, Quality, Summary};
 use crate::history::{self, Sample, GAP_MIN};
 use crate::look::{Look, SortBy};
+use crate::unread::Unread;
 use crate::model::{Buds, Kind, Side};
 use crate::panel_model::{Tone, CRITICAL};
-use crate::prefs::{Defaults, Effective, Pref};
+use crate::prefs::{Answer, Defaults, Effective, Pref};
 use crate::tried::tried;
 
 #[derive(Clone, Debug)]
@@ -195,7 +196,7 @@ impl Device {
         if self.charging {
             return match (self.level, self.minutes_to_full(now)) {
                 (Some(100), _) => tr("Full").to_string(),
-                (_, Some(m)) => trf("Full in {}", &[&duration_text(m as f64 / 60.0).to_lowercase()]),
+                (_, Some(m)) => trf("Full in {}", &[&lower_first(&duration_text(m as f64 / 60.0))]),
                 _ => tr("Charging").to_string(),
             };
         }
@@ -209,7 +210,7 @@ impl Device {
                 return if hours >= 24.0 * 14.0 {
                     tr("Lasts weeks").to_string()
                 } else {
-                    trf("Lasts {}", &[&duration_text(hours).to_lowercase()])
+                    trf("Lasts {}", &[&lower_first(&duration_text(hours))])
                 };
             }
         }
@@ -221,7 +222,26 @@ impl Device {
 
     /// It doesn't say when it charges: that's guessed from the level going up.
     fn guesses_charging(&self) -> bool {
-        self.source == "Bluetooth" || self.source == "Learned" || never_says_charging(&self.key)
+        // AirPods, heard one by one, do say it.
+        (self.source == "Bluetooth" && self.buds.is_none()) || self.source == "Learned" || never_says_charging(&self.key)
+    }
+
+    /// Read the way its protocol is documented, and nobody has said yet that
+    /// it works on this model.
+    fn unconfirmed(&self) -> bool {
+        !tried(&self.source, &self.key, &self.model)
+            && match self.source.as_str() {
+                "Logitech G HUB" | "SteelSeries GG" | "Logitech receiver" | "Logitech (USB cable)" | "Learned" => false,
+                // Windows' own reading. PlayStation controllers and AirPods are read straight.
+                "Bluetooth" => self.key.starts_with("ps:") || self.buds.is_some(),
+                _ => true,
+            }
+    }
+
+    /// "Is this level right?" goes on its page: a level to compare, on a model
+    /// nobody has confirmed, until it's answered or closed.
+    pub fn asks_right(&self) -> bool {
+        self.online && self.level.is_some() && self.e.right.is_none() && self.unconfirmed()
     }
 
     /// How it's read, on its page: (label, text, mark).
@@ -250,14 +270,15 @@ impl Device {
         let tried = tried(&self.source, &self.key, &self.model);
         let works = match self.source.as_str() {
             _ if tried => tr("Confirmed on this model"),
+            _ if self.unconfirmed() => match self.e.right {
+                Some(Answer::Yes) => tr("Works on yours"),
+                _ => tr("Not confirmed on this model yet"),
+            },
             "Logitech G HUB" => tr("Any device G HUB shows"),
             "SteelSeries GG" => tr("Arctis Nova 5 and 5X"),
             "Logitech receiver" | "Logitech (USB cable)" => tr("Logitech devices that report a battery"),
-            // PlayStation controllers are read straight, not through Windows.
-            "Bluetooth" if !self.key.starts_with("ps:") => tr("Devices with the standard Bluetooth battery report"),
             "Learned" => tr("This PC: found by your scan"),
-            // Read the way the protocol's documentation says.
-            _ => tr("Not confirmed on this model yet"),
+            _ => tr("Devices with the standard Bluetooth battery report"),
         };
         let mut rows = vec![
             (tr("Source"), source, Mark::None),
@@ -307,15 +328,6 @@ impl Device {
     }
 }
 
-/// "The dongle" → "the dongle"; "G HUB" stays.
-fn lower_first(s: &str) -> String {
-    let mut c = s.chars();
-    match (c.next(), c.next()) {
-        (Some(f), Some(n)) if f.is_uppercase() && n.is_lowercase() => f.to_lowercase().collect::<String>() + &s[f.len_utf8()..],
-        _ => s.to_string(),
-    }
-}
-
 trait LowerFirst {
     fn to_lowercase_first(&self) -> String;
 }
@@ -349,6 +361,12 @@ pub struct View {
     pub overlay: crate::overlay_model::Settings,
     /// The "Add a device" page: what's found and how the scan goes.
     pub add: AddView,
+    /// Connected devices without a level.
+    pub unread: Vec<Unread>,
+    /// The devices answered at least once: before that, any of them could look unread.
+    pub polled: bool,
+    /// "Help add this device".
+    pub help: Option<crate::ask::Help>,
     /// "My device isn't recognised": what's picked and what GitHub would get.
     pub ask: crate::ask::View,
     /// A new version: ready, being installed, or failed.
@@ -380,7 +398,7 @@ impl UpdateView {
         match self {
             UpdateView::None => None,
             UpdateView::Ready(v) => Some((trf("Voltray {} is ready. Your settings and history stay.", &[v]), Some(tr("Update now")))),
-            UpdateView::Working(v, step) => Some((trf("Updating to {}: {}\u{2026}", &[v, &step.to_lowercase()]), None)),
+            UpdateView::Working(v, step) => Some((trf("Updating to {}: {}\u{2026}", &[v, &lower_first(step)]), None)),
             UpdateView::Failed(v, why) => Some((trf("Couldn't update to {}. {}", &[v, why]), Some(tr("Try again")))),
         }
     }
@@ -392,7 +410,15 @@ impl View {
     }
 
     pub fn hidden_count(&self) -> usize {
-        self.devices.iter().filter(|d| d.e.hidden).count()
+        self.devices.iter().filter(|d| d.e.hidden).count() + self.unread_cards(true).filter(|u| u.hidden).count()
+    }
+
+    /// The connected devices without a level that have a card: hidden ones
+    /// only when `hidden`.
+    pub fn unread_cards(&self, hidden: bool) -> impl Iterator<Item = &Unread> {
+        self.unread
+            .iter()
+            .filter(move |u| self.polled && (hidden || !u.hidden))
     }
 }
 
@@ -582,7 +608,7 @@ pub fn tip(v: &View) -> Option<Tip> {
     }
     let local_min = (v.now as i64 + v.tz as i64).rem_euclid(1440) as f64;
     let to_midnight = (1440.0 - local_min) / 60.0;
-    let left = d.hours_left.map(|h| left_text(h).to_lowercase());
+    let left = d.hours_left.map(|h| lower_first(&left_text(h)));
     let first = match (&left, d.hours_left) {
         (Some(l), Some(h)) if h < to_midnight && local_min >= 12.0 * 60.0 => trf("{} won't last the evening: {}.", &[&cap, l]),
         (Some(l), _) => trf("{} is at {}: {}.", &[&cap, &pct(level), l]),
@@ -969,7 +995,7 @@ pub struct HealthText {
 
 fn hours_text(h: f32) -> String {
     let h = h.round().max(1.0) as u32;
-    format!("{h} h")
+    trf("{} h", &[&h])
 }
 
 /// `full`: the device's `full_charge`.
@@ -1086,9 +1112,57 @@ pub fn sample_devices(now: u32) -> Vec<Device> {
     ]
 }
 
+/// The left button going down in the name box.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    /// The box didn't have the keyboard yet.
+    First,
+    Again,
+    Double,
+    /// Right after a double click.
+    Triple,
+}
+
+/// Does this press select the whole name, so that typing replaces it? The
+/// first one does on a name nobody typed (`untouched`: a device's USB name on
+/// "Help add this device"); the others put the caret where they land.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn selects_all(press: Press, untouched: bool) -> bool {
+    match press {
+        Press::First => untouched,
+        Press::Again => false,
+        Press::Double | Press::Triple => true,
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Asked once, only with a level to compare and on a model nobody confirmed.
+    #[test]
+    fn is_this_level_right() {
+        let razer = || Device { source: "Razer (dongle)".into(), model: "Razer Viper V3 Pro".into(), ..device("rz:razer viper v3 pro", Kind::Mouse, "Viper", Some(62), true, false) };
+        let works = |d: &Device| d.how().into_iter().find(|r| r.0 == "Works on").unwrap();
+        let mut d = razer();
+        assert!(d.asks_right() && works(&d).1 == "Not confirmed on this model yet");
+        for (answer, text) in [(Answer::Yes, "Works on yours"), (Answer::No, "Not confirmed on this model yet"), (Answer::Closed, "Not confirmed on this model yet")] {
+            d.e.right = Some(answer);
+            // No tick: that's for models in tried.rs.
+            assert_eq!((d.asks_right(), works(&d)), (false, ("Works on", text.to_string(), Mark::None)));
+        }
+        assert!(!Device { online: false, ..razer() }.asks_right());
+        assert!(!Device { level: None, ..razer() }.asks_right());
+        // Confirmed, or read by something that knows every model.
+        let nova = Device { source: "SteelSeries dongle".into(), ..device("ss:2232", Kind::Headset, "Arctis Nova 5", Some(80), true, false) };
+        assert!(!nova.asks_right());
+        for source in ["Logitech G HUB", "SteelSeries GG", "Logitech receiver", "Logitech (USB cable)", "Learned", "Bluetooth"] {
+            assert!(!Device { source: source.into(), ..razer() }.asks_right(), "{source}");
+        }
+        // Read straight, over Bluetooth.
+        assert!(Device { source: "Bluetooth".into(), key: "ps:dualshock 4".into(), model: "DualShock 4".into(), ..razer() }.asks_right());
+        assert!(Device { source: "Bluetooth".into(), key: "bt:a1b2c3d4e5f6".into(), buds: Some(Buds::default()), ..razer() }.asks_right());
+    }
 
     /// "A full charge lasts" never says two things on one page.
     #[test]
@@ -1168,6 +1242,9 @@ pub mod tests {
             overlay: Default::default(),
             add: AddView::default(),
             ask: Default::default(),
+            unread: Vec::new(),
+            polled: true,
+            help: None,
             update: UpdateView::None,
             show: [true; Kind::ALL.len()],
             hide_offline: true,
@@ -1453,5 +1530,17 @@ pub mod tests {
         assert_eq!(st[3].1, "About 20 h");
         let none = device("x", Kind::Mouse, "x", None, false, false);
         assert_eq!(stats(&none, NOW, 0)[1].1, "Not known yet");
+    }
+
+    #[test]
+    fn typing_replaces_a_name_nobody_typed() {
+        // "Gaming KB" + typing gave "Gaming KBThe G-LAB KEYZ ELITE 300".
+        assert!(selects_all(Press::First, true));
+        assert!(!selects_all(Press::First, false), "their own words: only the caret moves");
+        assert!(!selects_all(Press::Again, true), "to correct one letter");
+        for untouched in [true, false] {
+            assert!(selects_all(Press::Double, untouched));
+            assert!(selects_all(Press::Triple, untouched));
+        }
     }
 }

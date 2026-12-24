@@ -33,7 +33,7 @@ pub fn tried(source: &str, key: &str, model: &str) -> bool {
 
 /// "Logitech G PRO Wireless Gaming Mouse", "PRO WIRELESS": the same mouse, named
 /// by the receiver and by G HUB.
-fn short(model: &str) -> String {
+pub fn short(model: &str) -> String {
     let mut s = model.trim().to_lowercase();
     for start in ["logitech ", "g "] {
         s = s.strip_prefix(start).unwrap_or(&s).to_string();

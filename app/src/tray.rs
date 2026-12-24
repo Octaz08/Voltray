@@ -6,6 +6,7 @@ use crate::battery_tray;
 use crate::catalog;
 use crate::i18n::{self, colon, pct, tr, trf};
 use crate::estimate::{left_text, Drain};
+use crate::guess::Guess;
 use crate::history::{self, History};
 use crate::hub;
 use crate::hub_draw::Page;
@@ -20,6 +21,7 @@ use crate::look::Updates;
 use crate::release::Release;
 use crate::toast;
 use crate::toast_xml::{self, NoteLine};
+use crate::store;
 use crate::update::{self, Failure};
 use crate::model::{Buds, Kind, Options, Reading, Side, Status};
 use crate::overlay;
@@ -93,9 +95,6 @@ const OFFLINE_GRACE: Duration = Duration::from_secs(45);
 /// How long a device that stopped answering still shows its level: mice and
 /// headsets nap for a moment when they're not used.
 const NAP: Duration = Duration::from_secs(120);
-/// A level going up on a device that doesn't say it's charging: shown as
-/// charging until it stops going up for this long.
-const GUESS_FOR: Duration = Duration::from_secs(40 * 60);
 /// The last readings, shown at start until the devices answer (12 h at most).
 const LAST_SEEN: &str = "LastSeen";
 /// Bluetooth devices and PlayStation controllers seen on in the last three
@@ -190,8 +189,8 @@ struct App {
     all: Vec<Reading>,
     /// The last level each device reported while answering.
     last_status: HashMap<String, (Status, Option<Buds>)>,
-    /// Devices whose charging is guessed (level going up), since when it last went up.
-    guessed: HashMap<String, Instant>,
+    /// Devices whose charging is guessed (level going up).
+    guessed: Guess,
     /// Alerts waiting for a game to end: (id, toast).
     queued: Vec<(String, String)>,
     /// The devices answered at least once (until then, the last readings are shown and nothing alerts).
@@ -217,6 +216,8 @@ struct App {
     update_state: hub_model::UpdateView,
     /// Install as soon as it's found (Update now before the check was done).
     update_now: bool,
+    /// When the daily check for a new version runs.
+    daily: update::Daily,
     /// "Automatic": waiting for the game to end before installing.
     auto_pending: bool,
 }
@@ -274,7 +275,9 @@ pub fn run(opts: Options) {
                 (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
                 _ => false,
             };
-            if same_file && !other.is_null() {
+            // A Store copy stays in charge: the Store keeps it up to date.
+            let store_runs = !store::packaged() && other_path.as_deref().is_some_and(store::is_store_path);
+            if (same_file || store_runs) && !other.is_null() {
                 AllowSetForegroundWindow(ASFW_ANY);
                 PostMessageW(other, WM_OPEN, 0, 0);
                 return;
@@ -301,9 +304,15 @@ pub fn run(opts: Options) {
             message_box("Voltray", tr("Battery Tray is still running and didn't close. Quit it from its tray icon, then start Voltray again."));
             return;
         };
-        let moved = battery_tray::move_in(old.as_deref());
-        if moved.is_some() {
-            // The language chosen in Battery Tray.
+        let moved = if store::packaged() {
+            store::bring_along();
+            store::restart_after_update(&opts.to_args());
+            None
+        } else {
+            battery_tray::move_in(old.as_deref())
+        };
+        if moved.is_some() || store::packaged() {
+            // The language chosen in the copy the settings came from.
             i18n::apply(look::load().language);
         }
 
@@ -370,8 +379,8 @@ pub fn run(opts: Options) {
                 light: light_taskbar(),
                 icon_size: icon_size(),
                 show: help::shown_kinds(),
-                notice: moved.map(moved_notice).or_else(|| {
-                    replaced.or(old).map(|p| {
+                notice: moved.map(moved_notice).or_else(both_installed).or_else(|| {
+                    replaced.or(old).filter(|_| !store::packaged()).map(|p| {
                         (
                             tr("Voltray updated").to_string(),
                             trf("Closed an older copy running from {}. You can delete that file.", &[&p]),
@@ -382,7 +391,12 @@ pub fn run(opts: Options) {
                 last_online: HashMap::new(),
                 last_readings: Vec::new(),
                 readd_attempts: 0,
-                exe: std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+                exe: if store::packaged() {
+                    // Its folder has the version in its name: the icons keep their identity.
+                    "Microsoft Store".to_string()
+                } else {
+                    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+                },
                 promote_passes: 0,
                 promote_tries: HashMap::new(),
                 prefs: prefs::load(),
@@ -391,7 +405,7 @@ pub fn run(opts: Options) {
                 look: look::load(),
                 all: Vec::new(),
                 last_status: HashMap::new(),
-                guessed: HashMap::new(),
+                guessed: Guess::default(),
                 queued: Vec::new(),
                 polled: false,
                 one_more: 0,
@@ -407,6 +421,7 @@ pub fn run(opts: Options) {
                 release: None,
                 update_state: hub_model::UpdateView::None,
                 update_now: false,
+                daily: update::Daily::default(),
                 auto_pending: false,
             })
         });
@@ -875,6 +890,19 @@ fn moved_notice(m: battery_tray::Moved) -> (String, String) {
     (tr("Battery Tray is now Voltray").to_string(), text)
 }
 
+/// The Store's copy, while the normal version is still installed: Windows
+/// would start both.
+fn both_installed() -> Option<(String, String)> {
+    (store::packaged() && store::normal_installed()).then(|| {
+        (
+            tr("You have Voltray twice").to_string(),
+            tr("The version from the website is still installed next to the one from the Microsoft Store. Uninstall it in Settings > Apps. \
+                Your settings and battery history are already here.")
+            .to_string(),
+        )
+    })
+}
+
 fn base_nid(hwnd: HWND, id: Ident) -> NOTIFYICONDATAW {
     let mut n: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
@@ -1116,7 +1144,7 @@ impl App {
                         .filter(|x| crate::playstation::waits_for_switch(&x.key, x.source))
                         .map(|_| get_setting(crate::playstation::ALLOWED) == Some(1)),
                     charging,
-                    charging_guessed: charging && self.guessed.contains_key(&r.key),
+                    charging_guessed: charging && self.guessed.guessed(&r.key),
                     hours_left: level.filter(|_| full && online && !charging).and_then(|l| self.hours_left(&r.key, l)),
                     history: if full { self.history.samples(&r.key).to_vec() } else { Vec::new() },
                     buds: r.buds.filter(|_| online),
@@ -1143,6 +1171,9 @@ impl App {
             overlay: overlay::settings(),
             add: hub_model::AddView::default(),
             ask: Default::default(),
+            unread: Vec::new(),
+            polled: self.polled,
+            help: None,
             update: if self.look.updates.on() { self.update_state.clone() } else { hub_model::UpdateView::None },
             show: self.show,
             hide_offline: self.hide_offline,
@@ -1259,7 +1290,7 @@ impl App {
                     let l = d.level?;
                     let short = d.hours_left.is_some_and(|h| h < 12.0) || l <= d.e.warn.saturating_add(10);
                     short.then(|| match d.hours_left {
-                        Some(h) => format!("{}{}{}, {}", d.e.name, colon(), pct(l), left_text(h).to_lowercase()),
+                        Some(h) => trf("{}: {}, {}", &[&d.e.name, &pct(l), &i18n::lower_first(&left_text(h))]),
                         None => format!("{}{}{}", d.e.name, colon(), pct(l)),
                     })
                 })
@@ -1270,8 +1301,7 @@ impl App {
         }
         if self.look.updates.on() {
             let today = crate::found::day_number();
-            if get_setting("UpdateChecked") != Some(today) {
-                set_setting("UpdateChecked", today);
+            if self.daily.due(get_setting("UpdateChecked"), today, now) {
                 check_updates(self.hwnd);
             }
         }
@@ -1357,7 +1387,9 @@ impl App {
     /// The overlay (charge reminder) and the update link follow the choices.
     fn settings_to_others(&mut self) {
         overlay::set_reminder(self.look.start_reminder.then_some(self.look.start_below));
-        update::register_link(self.look.updates.on());
+        if !store::packaged() {
+            update::register_link(self.look.updates.on());
+        }
         if !self.look.updates.on() {
             self.auto_pending = false;
         }
@@ -1367,6 +1399,9 @@ impl App {
     /// date), `code` a `Failure` code (0: it worked).
     fn update_checked(&mut self, found: Option<Release>, code: usize) {
         let now = std::mem::take(&mut self.update_now);
+        if self.daily.answered(code == 0) {
+            set_setting("UpdateChecked", crate::found::day_number());
+        }
         if code != 0 {
             // Only said when asked for (Update now); the daily check stays quiet.
             if now {
@@ -1505,6 +1540,7 @@ impl App {
         // A device that stops answering keeps its level while it naps; a
         // level going up on one that doesn't say it's charging is charging.
         let now = Instant::now();
+        self.guessed.keep(|k| by_key.contains_key(k));
         for r in by_key.values_mut() {
             match r.status {
                 Status::Online { level, charging } => {
@@ -1512,28 +1548,20 @@ impl App {
                         self.last_online.insert(r.key.clone(), now);
                         self.last_status.insert(r.key.clone(), (r.status, r.buds));
                     }
-                    if charging || !guesses_charging(r) {
-                        self.guessed.remove(&r.key);
+                    // Not from the levels shown at start: they're old.
+                    if charging || !guesses_charging(r) || !self.polled {
+                        self.guessed.forget(&r.key);
                         continue;
                     }
-                    match self.last_level.get(&r.key) {
-                        Some(&prev) if level > prev => {
-                            self.guessed.insert(r.key.clone(), now);
-                        }
-                        Some(&prev) if level < prev => {
-                            self.guessed.remove(&r.key);
-                        }
-                        _ => {}
-                    }
-                    if self.guessed.get(&r.key).is_some_and(|t| now.duration_since(*t) < GUESS_FOR) {
+                    if self.guessed.read(&r.key, level, now) {
                         r.status = Status::Online { level, charging: true };
                     }
                 }
                 Status::Silent => {
-                    self.guessed.remove(&r.key);
+                    self.guessed.forget(&r.key);
                 }
                 Status::Offline => {
-                    self.guessed.remove(&r.key);
+                    self.guessed.forget(&r.key);
                     if self.last_online.get(&r.key).is_some_and(|t| now.duration_since(*t) < NAP) {
                         if let Some(&(status, buds)) = self.last_status.get(&r.key) {
                             (r.status, r.buds) = (status, buds);
@@ -1786,6 +1814,10 @@ impl App {
     /// Windows 11 puts new icons in the ^ menu. Put each of ours on the
     /// taskbar once; after that, wherever the user moves it, it stays.
     fn promote_new_icons(&mut self) {
+        if store::packaged() {
+            self.promote_passes = 0;
+            return;
+        }
         let pending: Vec<(u128, u32)> = self
             .slots
             .values()
@@ -1893,8 +1925,13 @@ impl App {
             self.hwnd,
             first.ident,
             tr("Voltray is running"),
-            tr("It starts with Windows (right-click an icon to change). Each device has its own icon on the taskbar: \
-                drag one into the ^ menu to hide it, and it stays where you put it."),
+            if store::packaged() {
+                tr("It starts with Windows (right-click an icon to change). Windows puts new icons in the ^ menu: \
+                    drag them next to the clock to always see them.")
+            } else {
+                tr("It starts with Windows (right-click an icon to change). Each device has its own icon on the taskbar: \
+                    drag one into the ^ menu to hide it, and it stays where you put it.")
+            },
             NIIF_INFO,
         );
         set_setting("Welcomed", 1);

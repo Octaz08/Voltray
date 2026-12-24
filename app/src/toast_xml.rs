@@ -1,7 +1,7 @@
 //! The XML of Voltray's Windows notifications. Plain text in, escaped
 //! XML out; tested on any OS. Showing them is toast.rs.
 
-use crate::i18n::{colon, pct, tr, trf};
+use crate::i18n::{colon, lower_first, pct, tr, trf};
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
@@ -42,7 +42,7 @@ fn snooze_actions() -> String {
 pub fn low(device_kind: &str, name: &str, level: u8, left: Option<&str>, sound: u8) -> String {
     let title = trf("{} battery low", &[&device_kind]);
     let line = match left {
-        Some(l) => format!("{name}{}{}.", colon(), l.to_lowercase()),
+        Some(l) => trf("{}: {}.", &[&name, &lower_first(l)]),
         None => trf("{} is at {}.", &[&name, &pct(level)]),
     };
     format!(
@@ -85,7 +85,7 @@ impl NoteLine {
     /// "PRO Wireless: 18%, about 3 h left".
     fn line(&self) -> String {
         match &self.left {
-            Some(l) => format!("{}{}{}, {}", self.name, colon(), pct(self.level), l.to_lowercase()),
+            Some(l) => trf("{}: {}, {}", &[&self.name, &pct(self.level), &lower_first(l)]),
             None => format!("{}{}{}", self.name, colon(), pct(self.level)),
         }
     }
@@ -184,7 +184,7 @@ pub fn evening(lines: &[String]) -> String {
 /// "Remind me at 22:00" from the tip in the main window. `your` is "your mouse".
 pub fn reminder(your: &str, name: &str, level: u8, left: Option<&str>) -> String {
     let line = match left {
-        Some(l) => trf("{} is at {}: {}.", &[&name, &pct(level), &l.to_lowercase()]),
+        Some(l) => trf("{} is at {}: {}.", &[&name, &pct(level), &lower_first(l)]),
         None => trf("{} is at {}.", &[&name, &pct(level)]),
     };
     format!(

@@ -34,6 +34,29 @@ pub fn sound_label(i: u8) -> &'static str {
     }
 }
 
+/// What the person said to "Is this level right?".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// Closed without an answer.
+    Closed,
+}
+
+impl Answer {
+    fn code(self) -> &'static str {
+        match self {
+            Answer::Yes => "yes",
+            Answer::No => "no",
+            Answer::Closed => "closed",
+        }
+    }
+
+    fn from_code(s: &str) -> Option<Answer> {
+        [Answer::Yes, Answer::No, Answer::Closed].into_iter().find(|a| a.code() == s)
+    }
+}
+
 /// One device's choices; None means "as the app does by default".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pref {
@@ -50,6 +73,8 @@ pub struct Pref {
     pub sound: Option<u8>,
     /// Left out everywhere (taskbar, panel, alerts) until shown again.
     pub hidden: Option<bool>,
+    /// "Is this level right?", asked once per device.
+    pub right: Option<Answer>,
 }
 
 /// What applies to one device, the app-wide settings filled in.
@@ -64,6 +89,7 @@ pub struct Effective {
     pub charged_alert: bool,
     pub sound: u8,
     pub hidden: bool,
+    pub right: Option<Answer>,
 }
 
 impl Effective {
@@ -129,6 +155,7 @@ impl Pref {
             charged_alert: self.charged_alert.unwrap_or(d.charged_alerts),
             sound: self.sound.unwrap_or(SOUND_DEFAULT),
             hidden: self.hidden.unwrap_or(false),
+            right: self.right,
         }
     }
 
@@ -148,6 +175,9 @@ impl Pref {
         }
         if let Some(v) = self.sound {
             m.insert("sound".into(), json!(v));
+        }
+        if let Some(a) = self.right {
+            m.insert("right".into(), json!(a.code()));
         }
         for (k, v) in [("tray", self.tray), ("low", self.low_alert), ("charged", self.charged_alert), ("hidden", self.hidden)] {
             if let Some(v) = v {
@@ -174,6 +204,7 @@ impl Pref {
                 None => None,
             },
             hidden: b("hidden"),
+            right: v.get("right").and_then(Value::as_str).and_then(Answer::from_code),
         }
     }
 }
@@ -241,6 +272,7 @@ mod tests {
             charged_alert: None,
             sound: Some(0),
             hidden: Some(true),
+            right: Some(Answer::Closed),
         };
         p.set("lg:pro", pref.clone());
         p.set("ss:nova", Pref::default());
@@ -251,7 +283,7 @@ mod tests {
 
         let e = back.get("lg:pro").effective("PRO Wireless", Kind::Mouse, D);
         assert_eq!((e.name.as_str(), e.kind, e.color, e.tray, e.warn), ("Camille's \"mouse\"", Kind::Controller, 3, false, 35));
-        assert!(e.low_alert && e.charged_alert && e.sound == 0 && e.hidden);
+        assert!(e.low_alert && e.charged_alert && e.sound == 0 && e.hidden && e.right == Some(Answer::Closed));
         let e = back.get("other").effective("Arctis Nova 5", Kind::Headset, D);
         assert_eq!((e.name.as_str(), e.color, e.tray, e.warn, e.low_alert, e.sound), ("Arctis Nova 5", 0, true, 20, false, SOUND_DEFAULT));
         // What 0.15 saved still reads.
@@ -261,7 +293,7 @@ mod tests {
 
     #[test]
     fn bad_values_are_ignored() {
-        let p = Prefs::parse(r#"{"a":{"name":"   ","icon":"toaster","color":9,"warn":90,"tray":"no"},"b":3}"#);
+        let p = Prefs::parse(r#"{"a":{"name":"   ","icon":"toaster","color":9,"warn":90,"tray":"no","right":"maybe"},"b":3}"#);
         let a = p.get("a");
         assert_eq!(a, Pref { warn: Some(WARN_MAX), ..Pref::default() });
         assert_eq!(Prefs::parse("not json"), Prefs::default());

@@ -259,9 +259,67 @@ pub fn register_link(on: bool) {
     }
 }
 
+/// When the daily check runs. A check that fails (no network yet at sign-in)
+/// doesn't count: it's tried again after 10 minutes, then 20, then every 40.
+#[derive(Default, Debug)]
+pub struct Daily {
+    /// The last try, in minutes, and how many failed in a row before it.
+    last: Option<(u32, u32)>,
+    failed: u32,
+}
+
+impl Daily {
+    const RETRY_MIN: u32 = 10;
+
+    /// Is it time to ask? `done`: the day of the last check that worked.
+    pub fn due(&mut self, done: Option<u32>, today: u32, now: u32) -> bool {
+        if done == Some(today) {
+            return false;
+        }
+        if let Some((at, failed)) = self.last {
+            if now.saturating_sub(at) < Self::RETRY_MIN << failed.saturating_sub(1).min(2) {
+                return false;
+            }
+        }
+        self.last = Some((now, self.failed + 1));
+        true
+    }
+
+    /// GitHub answered, or not. True: today's check is done.
+    pub fn answered(&mut self, worked: bool) -> bool {
+        if worked {
+            *self = Daily::default();
+        } else {
+            self.failed += 1;
+        }
+        worked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_check_is_tried_again_the_same_day() {
+        let mut d = Daily::default();
+        // Sign-in, before the Wi-Fi is up.
+        assert!(d.due(Some(19), 20, 1000));
+        assert!(!d.due(Some(19), 20, 1001), "one at a time");
+        assert!(!d.answered(false), "a failure isn't today's check");
+        assert!(!d.due(Some(19), 20, 1009));
+        assert!(d.due(Some(19), 20, 1010));
+        d.answered(false);
+        assert!(!d.due(Some(19), 20, 1029));
+        assert!(d.due(Some(19), 20, 1030));
+        for _ in 0..40 {
+            d.answered(false);
+        }
+        assert!(d.due(Some(19), 20, 1070), "never more than 40 minutes apart");
+        assert!(d.answered(true));
+        assert!(!d.due(Some(20), 20, 1071), "once a day when it works");
+        assert!(d.due(Some(20), 21, 2500), "and again the next day");
+    }
     use serde_json::json;
 
     fn answer(version: &str, data: &[u8]) -> serde_json::Value {

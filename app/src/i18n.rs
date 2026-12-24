@@ -21,7 +21,8 @@ use std::sync::OnceLock;
 type Table = &'static [(&'static str, &'static str)];
 
 /// The texts of each language, in the order of `LANGS`. English is in the code.
-const TABLES: [Table; LANGS.len()] = [&[], crate::fr::FR];
+const TABLES: [Table; LANGS.len()] =
+    [&[], crate::fr::FR, crate::de::DE, crate::es::ES, crate::pt_br::PT_BR, crate::pl::PL, crate::zh_hans::ZH_HANS];
 
 /// The user's choice (Settings › Language), saved as `look::Look::language`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
@@ -99,10 +100,10 @@ fn set(i: usize) {
     NOW.with(|n| n.set(i));
 }
 
-/// For tests: speak the language with this short name.
-#[cfg(test)]
+/// Speak the language with this short name (`--snapshot`, tests); English if
+/// there's none.
 pub fn speak(code: &str) {
-    set(LANGS.iter().position(|l| l.code == code).unwrap());
+    set(LANGS.iter().position(|l| l.code == code).unwrap_or(0));
 }
 
 fn now() -> usize {
@@ -126,7 +127,9 @@ pub fn tr(en: &'static str) -> &'static str {
 }
 
 /// A text with values: `{}` take the values in order. A translation may use
-/// `{0}`, `{1}`… to put them in another order, or leave one out.
+/// `{0}`, `{1}`… to put them in another order, or leave one out. `[a|b]` after
+/// a count is `a` for 2 to 4, 22 to 24… and `b` for the rest: Polish has two
+/// plurals ("3 urządzenia", "5 urządzeń").
 pub fn trf(en: &'static str, args: &[&dyn Display]) -> String {
     fill(tr(en), args)
 }
@@ -134,10 +137,24 @@ pub fn trf(en: &'static str, args: &[&dyn Display]) -> String {
 fn fill(template: &str, args: &[&dyn Display]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
     let mut next = 0;
+    let mut count = 0;
     let mut rest = template;
-    while let Some(i) = rest.find('{') {
+    while let Some(i) = rest.find(['{', '[']) {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
+        if rest[i..].starts_with('[') {
+            match after.split_once(']').and_then(|(ab, end)| Some((ab.split_once('|')?, end))) {
+                Some(((few, many), end)) => {
+                    out.push_str(if is_few(count) { few } else { many });
+                    rest = end;
+                }
+                None => {
+                    out.push('[');
+                    rest = after;
+                }
+            }
+            continue;
+        }
         match after.find('}') {
             Some(j) if after[..j].chars().all(|c| c.is_ascii_digit()) => {
                 let n = if j == 0 {
@@ -147,7 +164,9 @@ fn fill(template: &str, args: &[&dyn Display]) -> String {
                     after[..j].parse().unwrap_or(usize::MAX)
                 };
                 if let Some(a) = args.get(n) {
-                    out.push_str(&a.to_string());
+                    let a = a.to_string();
+                    count = a.parse().unwrap_or(count);
+                    out.push_str(&a);
                 }
                 rest = &after[j + 1..];
             }
@@ -159,6 +178,21 @@ fn fill(template: &str, args: &[&dyn Display]) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// 2 to 4, 22 to 24… but not 12 to 14.
+fn is_few(n: u64) -> bool {
+    matches!(n % 10, 2..=4) && !matches!(n % 100, 12..=14)
+}
+
+/// "About 3 h left" → "about 3 h left", to go on in a sentence. Only the first
+/// letter: the others may be German nouns. "G HUB" stays.
+pub fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match (c.next(), c.next()) {
+        (Some(f), Some(n)) if f.is_uppercase() && n.is_lowercase() => f.to_lowercase().collect::<String>() + &s[f.len_utf8()..],
+        _ => s.to_string(),
+    }
 }
 
 /// "18%", or "18 %" with a space that never breaks, as in French.
@@ -186,6 +220,7 @@ mod tests {
         assert_eq!(fill("{1} avant {0}", &[&"a", &"b"]), "b avant a");
         assert_eq!(fill("sans valeur", &[&"x"]), "sans valeur");
         assert_eq!(fill("{name} stays", &[&"x"]), "{name} stays");
+        assert_eq!(fill("[x] stays, {}", &[&"[a|b]"]), "[x] stays, [a|b]");
     }
 
     #[test]
@@ -198,6 +233,21 @@ mod tests {
         assert_eq!(tr("A text nobody translated"), "A text nobody translated");
         speak("en");
         assert_eq!(pct(18), "18%");
+    }
+
+    #[test]
+    fn polish_has_two_plurals() {
+        speak("pl");
+        for (n, text) in [(2, "2 urządzenia"), (5, "5 urządzeń"), (12, "12 urządzeń"), (21, "21 urządzeń"), (23, "23 urządzenia")] {
+            assert_eq!(trf("{} devices", &[&n]), text);
+        }
+    }
+
+    #[test]
+    fn german_nouns_keep_their_capital() {
+        speak("de");
+        assert_eq!(lower_first(&crate::estimate::left_text(70.0)), "noch etwa 3 Tage");
+        assert_eq!(lower_first("G HUB"), "G HUB");
     }
 
     #[test]
@@ -248,7 +298,7 @@ mod tests {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().to_string();
-            if !name.ends_with(".rs") || LANGS.iter().any(|l| name == format!("{}.rs", l.code)) {
+            if !name.ends_with(".rs") || LANGS.iter().any(|l| name == format!("{}.rs", l.code.replace('-', "_"))) {
                 continue;
             }
             let src = std::fs::read_to_string(&path).unwrap();
@@ -338,6 +388,8 @@ mod tests {
                 // A translation may pick by number a value the code passes for it alone.
                 assert!(plain <= n, "more values than the English has: {own:?}");
                 assert!(top <= n + 1, "a value the English doesn't have: {own:?}");
+                assert_eq!(own.matches('[').count(), own.matches('|').count(), "a plural is [few|many]: {own:?}");
+                assert!(!own.contains('~') && (!own.contains('#') || en.contains('#')) && own.trim() == *own || en.trim() != *en, "stray characters: {own:?}");
                 assert!(!own.contains("  ") || en.contains("  "), "two spaces: {own:?}");
             }
             let unused: Vec<&&str> = t.iter().map(|(en, _)| en).filter(|en| !used.contains(**en)).collect();

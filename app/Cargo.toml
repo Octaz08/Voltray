@@ -1,6 +1,6 @@
 [package]
 name = "voltray"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 description = "Headset, mouse and keyboard battery levels in the Windows 11 notification area"
 license = "GPL-3.0-only"
@@ -30,7 +30,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_HiDpi",
     "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_LibraryLoader",
+    "Win32_System_Recovery",
     "Win32_System_Registry",
     "Win32_System_Console",
     "Win32_System_Threading",
@@ -50,12 +52,16 @@ windows-sys = { version = "0.61", features = [
 ] }
 # Toasts, and Xbox controller batteries (Windows.Gaming.Input), are WinRT APIs. DirectWrite draws the text. Accessibility is for screen readers.
 windows = { version = "0.101", features = [
+    "ApplicationModel",
     "UI_Notifications",
     "Data_Xml_Dom",
     "Foundation",
     "Foundation_Collections",
     "Gaming_Input",
+    "Devices_Bluetooth",
+    "Devices_Bluetooth_Advertisement",
     "Devices_Power",
+    "Storage_Streams",
     "System_Power",
     "Win32_Foundation",
     "Win32_Graphics_DirectWrite",

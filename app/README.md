@@ -131,7 +131,8 @@ window. It follows the light/dark app theme, or the one chosen in Make it yours.
   colour** (amber, red, green and grey still win), the theme (same as Windows, light, dark)
   and the panel (compact, detailed).
 - **Settings**: **Start with Windows**, **Hide devices that are off**, **Language** (*Same as
-  Windows*, the default, English when Voltray doesn't speak it; or *English*, *Français*. The
+  Windows*, the default, English when Voltray doesn't speak it; or *English*, *Français*, *Deutsch*, *Español*,
+  *Português (Brasil)*, *Polski*, *简体中文*. The
   diagnostics report always stays in English so it can be pasted in a GitHub issue),
   **Updates** (*Off*, the default; *Ask me*; or
   *Automatic*, asked first when you turn them on: once a day Voltray asks GitHub
@@ -219,7 +220,8 @@ choice as a quick list).
 | Xbox controllers | Windows' own game controller battery report (Windows.Gaming.Input): a percentage and whether it's charging | Xbox Wireless Controller and Elite Series 2 on the Xbox Wireless Adapter, a USB cable or Bluetooth, and other pads with a battery that Windows sees as Xbox controllers |
 | Razer mice and keyboards | Razer's 90-byte requests as USB feature reports: only "battery level" and "charging?", both read-only; nothing that changes the device is ever sent | Wireless models on their HyperSpeed dongle or their USB cable: Viper V2 / V3 / V4 Pro, Viper Ultimate, DeathAdder V2 / V3 / V4 Pro, Basilisk V3 Pro / X / Ultimate, Cobra Pro, Naga Pro / V2 Pro, Orochi V2, Pro Click, BlackWidow V3 / V4 HyperSpeed, DeathStalker V2 Pro, and more (see `razer.rs`) |
 | PlayStation controllers | The battery in the controller's own input reports | DualSense, DualSense Edge, DualShock 4 over USB, or over Bluetooth with the switch on their page (or while Steam or another app has switched them to full reports) |
-| Bluetooth | The battery level Windows already shows in Settings › Bluetooth & devices | Any Bluetooth headset, earbuds, speaker, mouse, keyboard or controller that reports one (Xbox controllers, AirPods, Galaxy Buds, JBL and Bose speakers, The G-Lab Keyz keyboards in Bluetooth mode…) |
+| Bluetooth | The battery level Windows already shows in Settings › Bluetooth & devices | Any Bluetooth headset, earbuds, speaker, mouse, keyboard or controller that reports one (Xbox controllers, Galaxy Buds, JBL and Bose speakers, The G-Lab Keyz keyboards in Bluetooth mode…) |
+| AirPods and Beats | What they broadcast over Bluetooth, only listened to while yours are connected to the PC: a level for the left one, the right one and the case, in steps of 10% | AirPods, AirPods Pro and Beats earbuds; AirPods Max and Beats headphones have one level |
 | Learned | A byte in the device's own reports, found by a scan in **Add a device** (read only) | Gaming devices on a 2.4 GHz dongle that send their level by themselves |
 
 **The G-Lab keyboards:** in Bluetooth mode the level comes from Windows. In 2.4 GHz
@@ -371,6 +373,17 @@ browser with that text filled in (it's part of the link, so GitHub sees it when 
 it's public only once you press Submit, and you can change it first. **Copy** puts the same lines on the
 clipboard. Voltray itself never sends anything.
 
+### Is this level right?
+
+The page of a device nobody has confirmed asks this once, while its level is shown. The answer (or
+closing it) is saved with the device's other choices, on your PC, and the question goes away.
+
+**Yes** shows a short report: the model, its USB ids, the level, how it was read, and the version of
+Voltray and Windows. **Open on GitHub** opens a new issue with these lines filled in, **Copy and open
+Discord** copies them and opens the Voltray Discord to paste them in #my-device, and **No thanks**
+stops there. **No** opens *My device isn't recognised* with the device and *Wrong level* picked.
+Voltray itself never sends anything. Names their owner may have picked (Bluetooth, Xbox) are left out.
+
 ## Build from source
 
 1. Install Rust from <https://rustup.rs>. The default MSVC toolchain needs the
@@ -389,12 +402,23 @@ The setup file is built with NSIS (`makensis`, e.g. `apt install nsis`) from `..
 `../scripts/build_installer.sh` runs the release build, draws the side picture and writes
 `dist/VoltraySetup-<version>.exe` with its SHA-256.
 
+## The Microsoft Store's version
+
+The same exe in a package, which the Store signs (`src/store.rs`). It never looks for updates (the Store
+installs them), starts with Windows through the package's startup task, and keeps its settings and history
+in the package's own place. Its first start copies those of the normal version and changes nothing there.
+It leaves Windows' list of tray icons alone, so new icons wait in the ^ menu until they're dragged out.
+
+`../scripts/build_store.sh` prepares the package; `pack_store.ps1` then makes the `.msix` on Windows. The
+first number of its version is one more than Voltray's (0.20.1 is 1.20.1.0): the Store doesn't take a 0.
+
 ## Security
 
 - Nothing about you or your devices is ever sent anywhere: there's no server, no statistics and no
   crash reports. The only requests to the internet are for updates, and only once turned on.
 - **My device isn't recognised** opens a GitHub link in your browser, only when you press *Open on
   GitHub*: the text on the page, line for line. Voltray makes no request itself.
+- **Join us on Discord** opens the Voltray Discord in your browser, only when you press it.
 - No listening network ports, no admin rights, no driver. The only connections that aren't opt-in
   are to the vendor apps on this PC, G HUB (`127.0.0.1:9010`) and SteelSeries GG (the 127.0.0.1
   addresses in its `coreProps.json`; any other address there is ignored), and only `GET` requests.

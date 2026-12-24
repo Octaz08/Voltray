@@ -30,9 +30,15 @@ pub fn receiver_slots(pid: u16) -> Option<Vec<u8>> {
         return None;
     }
     Some(match pid {
-        0xc52b | 0xc532 | 0xc548 => (1..=6).collect(),
+        _ if office_receiver(pid) => (1..=6).collect(),
         _ => vec![1, 2],
     })
+}
+
+/// Unifying and Bolt receivers: the office devices (MX, Signature, K, M…),
+/// which Options+ looks after, not G HUB.
+pub fn office_receiver(pid: u16) -> bool {
+    matches!(pid, 0xc52b | 0xc532 | 0xc548)
 }
 
 /// HID++ device type (feature 0x0005, function 2).
@@ -456,15 +462,16 @@ mod io {
     }
 
     /// Battery readings, plus the voltage of each mouse or keyboard that only
-    /// reports one. With `voltage_only` (G HUB is giving the readings), only
-    /// those devices are asked, so their voltage can be paired with G HUB's %.
+    /// reports one, plus the devices G HUB doesn't have. While G HUB gives the
+    /// readings (`ghub`), its own devices are only asked when they report a
+    /// voltage, to pair it with G HUB's %.
     pub fn poll(
         api: &HidApi,
         cache: &mut Cache,
         curves: &curve::Store,
-        voltage_only: bool,
+        ghub: Option<&[Reading]>,
         log: &mut Vec<String>,
-    ) -> (Vec<Reading>, Vec<curve::Sample>) {
+    ) -> (Vec<Reading>, Vec<curve::Sample>, Vec<Reading>) {
         // Receivers and mice: page 0xFF00 (usage 2 long, 1 short). Headsets:
         // page 0xFF43 (0x0202 long, 0x0201 short), the G535 a consumer
         // collection of interface 3.
@@ -489,6 +496,7 @@ mod io {
         };
         let mut out = Vec::new();
         let mut samples = Vec::new();
+        let mut extra = Vec::new();
 
         for long_info in hidpp.iter().filter(|d| is_long(d)) {
             let pid = long_info.product_id();
@@ -536,7 +544,8 @@ mod io {
                     },
                 };
                 let Some((feature, fi)) = info.battery else { continue };
-                if voltage_only && feature != FEAT_BATTERY_VOLTAGE && feature != FEAT_ADC_MEASUREMENT {
+                let missing = ghub.is_some_and(|g| crate::ghub::lacks(g, &info.name, info.kind, office_receiver(pid)));
+                if ghub.is_some() && !missing && feature != FEAT_BATTERY_VOLTAGE && feature != FEAT_ADC_MEASUREMENT {
                     continue;
                 }
                 if let Some(i) = cache.get_mut(&ckey) {
@@ -561,9 +570,14 @@ mod io {
                     } else {
                         curve::describe(curves, &info.name, mv, charging)
                     });
-                    samples.push(curve::Sample { name: info.name.clone(), kind: info.kind, mv, charging });
+                    if missing {
+                        // G HUB has no % to pair it with.
+                    } else {
+                        samples.push(curve::Sample { name: info.name.clone(), kind: info.kind, mv, charging });
+                    }
                 }
-                out.push(Reading {
+                let to = if missing { &mut extra } else { &mut out };
+                to.push(Reading {
                     // Keyed by name so the same mouse keeps its icon when you
                     // switch between the receiver and the charging cable.
                     key: format!("lg:{}", info.name.to_ascii_lowercase()),
@@ -576,7 +590,7 @@ mod io {
                 });
             }
         }
-        (out, samples)
+        (out, samples, extra)
     }
 }
 

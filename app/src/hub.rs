@@ -6,13 +6,14 @@
 
 use crate::a11y::{self, Dir, Node};
 use crate::hub_draw::{self as hd, Drag, Hit, Page, Rect, SliderFor, Ui};
-use crate::hub_model::{self as hm, AddView, Step, View};
+use crate::hub_model::{self as hm, selects_all, AddView, Press, Step, View};
 use crate::look::{self, Look, SortBy};
 use crate::model::Kind;
 use crate::msaa::{self, Item};
 use crate::overlay::GdiText;
 use crate::panel::font_with;
-use crate::prefs::{self, Pref, SOUNDS, SOUND_DEFAULT};
+use crate::unread::Unread;
+use crate::prefs::{self, Answer, Pref, SOUNDS, SOUND_DEFAULT};
 use crate::fix::{self, Fix, Seen};
 use crate::{ask, scan};
 use crate::i18n::{tr, trf};
@@ -26,7 +27,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_ESCAPE, VK_RETURN,
+    GetCapture, GetDoubleClickTime, GetFocus, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_CONTROL, VK_ESCAPE, VK_RETURN,
     VK_TAB, GetKeyState, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -117,6 +118,11 @@ struct Hub {
     /// "My device isn't recognised": what's picked, and this PC's devices.
     ask: ask::State,
     pc: ask::Pc,
+    /// Connected devices without a level, and when they were last looked for.
+    unread: Vec<Unread>,
+    looked: std::time::Instant,
+    /// Brand and model, typed on "Help add this device".
+    typed: String,
     /// "Fix a problem": what the last check read, and whether one is running.
     seen: Option<Seen>,
     checking: bool,
@@ -129,6 +135,8 @@ struct Hub {
 }
 
 thread_local! {
+    /// When the name box was last double-clicked.
+    static NAME_DOUBLE: Cell<Option<u32>> = const { Cell::new(None) };
     static HUB: RefCell<Option<Hub>> = const { RefCell::new(None) };
     /// Colours for the name box (text, background, brush), read while the hub is busy.
     static NAME_COLORS: Cell<(u32, u32, HBRUSH)> = const { Cell::new((0, 0, null_mut())) };
@@ -198,10 +206,42 @@ pub fn close() {
     }
 }
 
+/// A press in the name box, before Windows hands it to it: select the whole
+/// name when it's to be replaced (`selects_all`). True when taken.
+fn press_name(msg: &MSG) -> bool {
+    let Some((name_box, untouched)) = with(|h| (h.name_box, h.name_untouched())) else { return false };
+    if msg.hwnd != name_box {
+        return false;
+    }
+    let press = if msg.message == WM_LBUTTONDBLCLK {
+        Press::Double
+    } else if NAME_DOUBLE.with(|t| t.take()).is_some_and(|t| msg.time.wrapping_sub(t) <= unsafe { GetDoubleClickTime() }) {
+        Press::Triple
+    } else if unsafe { GetFocus() } != name_box {
+        Press::First
+    } else {
+        Press::Again
+    };
+    if press == Press::Double {
+        NAME_DOUBLE.with(|t| t.set(Some(msg.time)));
+    }
+    if !selects_all(press, untouched) {
+        return false;
+    }
+    unsafe {
+        SetFocus(name_box);
+        SendMessageW(name_box, EM_SETSEL, 0, -1);
+    }
+    true
+}
+
 /// Keys for the name box, before Windows hands them to it: Enter, Esc and
 /// Tab leave the box (what's typed is already saved), Ctrl+A selects it all.
 /// True when taken.
 pub fn pre_translate(msg: &MSG) -> bool {
+    if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+        return press_name(msg);
+    }
     if msg.message != WM_KEYDOWN {
         return false;
     }
@@ -402,6 +442,9 @@ unsafe fn create(owner: HWND, view: View, page: Option<Page>) {
         ifaces: Vec::new(),
         ask: ask::State::default(),
         pc: ask::Pc::default(),
+        unread: Vec::new(),
+        looked: std::time::Instant::now(),
+        typed: String::new(),
         seen: None,
         checking: false,
         nodes: Vec::new(),
@@ -491,7 +534,13 @@ impl Hub {
 
     /// A fresh view from the tray; the theme may have changed with it.
     fn set_view(&mut self, view: View) {
+        // The first answers are in, or one more round: is anything new connected?
+        let first = view.polled && !self.view.polled;
         self.view = view;
+        let shown = matches!(self.ui.page, Page::List | Page::Help(_)) && unsafe { IsIconic(self.hwnd) } == 0;
+        if shown && (first || self.looked.elapsed().as_secs() >= 15) {
+            self.find();
+        }
         let dark = self.view.look.dark(light_apps());
         if dark != self.dark {
             self.dark = dark;
@@ -512,14 +561,18 @@ impl Hub {
             self.listen = None;
             self.ask.listening = None;
             self.ask.copied = false;
+            self.ui.works = None;
             if matches!(self.add.step, Step::Listening { .. }) {
                 self.add.step = Step::Ready;
             }
         }
-        if matches!(page, Page::Add | Page::Ask) {
-            // What's plugged in may have changed: look again.
-            let added = self.view.devices.iter().map(|d| (d.key.clone(), d.e.name.clone(), d.source.clone(), d.e.kind)).collect();
-            scan::find(self.hwnd as usize, added);
+        if matches!(page, Page::List | Page::Add | Page::Ask | Page::Help(_)) {
+            self.find();
+        }
+        if let (Page::Help(k), true) = (&page, self.ui.page != page) {
+            // USB: the name its maker gave it. A Bluetooth name may be its owner's.
+            self.typed = self.unread.iter().find(|u| &u.key == k && !u.bluetooth()).map(|u| u.name.clone()).unwrap_or_default();
+            self.focus_name = self.typed.is_empty();
         }
         if page == Page::Fix {
             self.check();
@@ -530,6 +583,33 @@ impl Hub {
             self.ui.hover = None;
             self.ui.drag = None;
             self.fill_name_box();
+        }
+    }
+
+    /// What's plugged in may have changed: look again.
+    fn find(&mut self) {
+        self.looked = std::time::Instant::now();
+        let added = self.view.devices.iter().map(|d| (d.key.clone(), d.e.name.clone(), d.source.clone(), d.e.kind)).collect();
+        scan::find(self.hwnd as usize, added);
+    }
+
+    /// "Is this level right?": kept, so it's asked once. Yes shows what they
+    /// can share, No opens "My device isn't recognised" on it.
+    fn answer(&mut self, answer: Answer) {
+        let Some(key) = self.device_key().map(str::to_string) else { return };
+        self.change(&key, |p, _| p.right = Some(answer));
+        match answer {
+            Answer::Yes => {
+                self.ui.works = self.view.devices.iter().find(|d| d.key == key).map(|d| ask::works(d, &self.pc));
+                // Its USB ids and the Windows version, if this PC wasn't looked at yet.
+                self.find();
+            }
+            Answer::No => {
+                self.ask.pick(&key, &self.view.devices);
+                self.ask.problem = ask::Problem::Level;
+                self.go(Page::Ask);
+            }
+            Answer::Closed => {}
         }
     }
 
@@ -568,6 +648,11 @@ impl Hub {
         self.post(HUB_SHOW);
     }
 
+    /// "Help add this device" still has the name filled in from USB.
+    fn name_untouched(&self) -> bool {
+        matches!(&self.ui.page, Page::Help(k) if self.unread.iter().any(|u| u.key == *k && !u.name.is_empty() && u.name == self.typed))
+    }
+
     /// Put the device's name in the name box (only when its page opens, so
     /// typing is never interrupted).
     fn fill_name_box(&self) {
@@ -576,6 +661,7 @@ impl Hub {
             .and_then(|k| self.view.devices.iter().find(|d| d.key == k))
             .map(|d| d.e.name.clone())
             .unwrap_or_default();
+        let name = if matches!(self.ui.page, Page::Help(_)) { self.typed.clone() } else { name };
         let w = wide(&name);
         SETTING_NAME.with(|s| s.set(true));
         unsafe { SetWindowTextW(self.name_box, w.as_ptr()) };
@@ -849,6 +935,7 @@ impl Hub {
             Hit::Fix(f) => self.fix(f),
             Hit::Report => self.post(HUB_REPORT),
             Hit::Issues => winutil::open(crate::help::ISSUES_PAGE),
+            Hit::Discord => winutil::open(crate::discord::INVITE),
             Hit::Found(k) => {
                 if self.add.found.iter().any(|f| f.key == k && f.added) {
                     self.go(Page::Device(k));
@@ -872,7 +959,26 @@ impl Hub {
             }
             Hit::Candidate(i) => self.ui.pick = i,
             Hit::UseThis => self.learn(),
+            Hit::Right(answer) => self.answer(answer),
+            // Exactly the lines on screen.
+            Hit::ShareGitHub => {
+                if let Some(w) = &mut self.ui.works {
+                    winutil::open(&w.link());
+                    w.shared = Some(ask::Shared::GitHub);
+                }
+            }
+            Hit::ShareDiscord => {
+                if let Some(w) = &mut self.ui.works {
+                    // Not copied: no page to paste nothing in.
+                    if winutil::copy_text(self.hwnd, &w.plain()) {
+                        winutil::open(crate::discord::INVITE);
+                        w.shared = Some(ask::Shared::Discord);
+                    }
+                }
+            }
+            Hit::ShareClose => self.ui.works = None,
             Hit::AskFor(k) => self.fix(Fix::Ask(k)),
+            Hit::AskPick(k) if self.unread.iter().any(|u| u.key == k && u.bluetooth()) => self.go(Page::Help(k)),
             Hit::AskPick(k) => {
                 if self.ask.target.as_ref() != Some(&k) {
                     self.listen = None;
@@ -889,7 +995,8 @@ impl Hub {
                 self.ask.copied = false;
             }
             Hit::AskScan => {
-                if let Some((vid, pid)) = self.ask.target.as_deref().and_then(|k| ask::ids_for(k, &self.pc.hid)) {
+                let target = self.asking().and_then(|k| ask::ids_for(&k, &self.pc.hid));
+                if let Some((vid, pid)) = target {
                     self.listen = Some(scan::listen(self.hwnd as usize, vid, pid));
                     self.ask.listening = Some((scan::SCAN_SECS, 0));
                     self.ask.scan = None;
@@ -899,11 +1006,45 @@ impl Hub {
                 self.listen = None;
                 self.ask.listening = None;
             }
+            Hit::HelpGitHub => {
+                if let Some(h) = &self.view.help {
+                    winutil::open(&h.link());
+                }
+            }
+            Hit::HelpDiscord => {
+                if let Some(h) = &self.view.help {
+                    // Not copied: no page to paste nothing in.
+                    self.ask.copied = winutil::copy_text(self.hwnd, &h.plain());
+                    if self.ask.copied {
+                        winutil::open(crate::discord::INVITE);
+                    }
+                }
+            }
+            Hit::HideUnread(k) => self.hide_unread(&k),
             Hit::AskCopy => self.ask.copied = winutil::copy_text(self.hwnd, &ask::plain(&self.view.ask)),
             // Exactly the lines on screen.
             Hit::AskOpen => winutil::open(&ask::link(&self.view.ask.title, &self.view.ask.rows)),
         }
         After::Nothing
+    }
+
+    /// The device the report being written is about.
+    fn asking(&self) -> Option<String> {
+        match &self.ui.page {
+            Page::Help(k) => Some(k.clone()),
+            _ => self.ask.target.clone(),
+        }
+    }
+
+    /// Hide a connected device without a level, or show it again.
+    fn hide_unread(&mut self, key: &str) {
+        let Some(u) = self.unread.iter_mut().find(|u| u.key == key) else { return };
+        u.hidden = !u.hidden;
+        let mut all = prefs::load();
+        let mut p = all.get(key);
+        p.hidden = u.hidden.then_some(true);
+        all.set(key, p);
+        prefs::save(&all);
     }
 
     fn start_scan(&mut self) {
@@ -917,9 +1058,20 @@ impl Hub {
 
     /// The scan moved on, or "Found on this PC" is ready.
     fn on_scan(&mut self) {
-        if let Some((list, pc)) = scan::take_found() {
+        if let Some((list, mut unread, pc)) = scan::take_found() {
+            let prefs = prefs::load();
+            for u in &mut unread {
+                u.hidden = prefs.get(&u.key).hidden == Some(true);
+            }
             self.add.found = list;
+            self.unread = unread;
             self.pc = pc;
+            // Not shared yet: the report with what was just found.
+            if let Some(w) = self.ui.works.as_mut().filter(|w| w.shared.is_none()) {
+                if let Some(d) = self.view.devices.iter().find(|d| d.key == w.key) {
+                    *w = ask::works(d, &self.pc);
+                }
+            }
             if self.ui.page == Page::Ask && self.ask.target.is_none() {
                 // Most likely the one they came for.
                 if let Some(f) = self.add.found.iter().find(|f| !f.added) {
@@ -929,7 +1081,7 @@ impl Hub {
         }
         let Some(l) = &self.listen else { return };
         let (secs_left, caught, done) = l.progress();
-        let asking = self.ui.page == Page::Ask;
+        let asking = matches!(self.ui.page, Page::Ask | Page::Help(_));
         if !done {
             if asking {
                 self.ask.listening = Some((secs_left, caught));
@@ -943,7 +1095,7 @@ impl Hub {
         let picks = scan::analyse(&shapes);
         // Kept for the report on this device, from either page.
         let lines = ask::scan_lines(&shapes, &picks, &ifaces, opened);
-        self.ask.scan = if asking { self.ask.target.clone() } else { self.add.target.clone() }.map(|k| (k, lines));
+        self.ask.scan = if asking { self.asking() } else { self.add.target.clone() }.map(|k| (k, lines));
         if asking {
             self.ask.listening = None;
             self.ask.with_scan = true;
@@ -1070,6 +1222,10 @@ impl Hub {
                 .enumerate()
                 .map(|(i, l)| (i + 1, l.label(), self.view.look.language == l))
                 .collect(),
+            MenuFor::Card(k) if self.unread.iter().any(|u| &u.key == k) => {
+                let hidden = self.unread.iter().any(|u| &u.key == k && u.hidden);
+                vec![(3, if hidden { tr("Show again") } else { tr("Hide") }.to_string(), false)]
+            }
             MenuFor::Card(k) => {
                 let hidden = self.view.devices.iter().any(|d| &d.key == k && d.e.hidden);
                 let mut items = vec![
@@ -1124,6 +1280,7 @@ impl Hub {
                 look.language = crate::i18n::Language::all().nth(id - 1).unwrap_or_default();
                 self.set_look(look);
             }
+            MenuFor::Card(k) if self.unread.iter().any(|u| u.key == k) => self.hide_unread(&k),
             MenuFor::Card(k) => match id {
                 1 => {
                     self.go(Page::Device(k));
@@ -1164,8 +1321,11 @@ unsafe fn after(hwnd: HWND, a: After) {
     match a {
         After::Nothing => {}
         After::FocusName => {
-            if let Some(name_box) = with(|h| h.name_box) {
+            if let Some((name_box, untouched)) = with(|h| (h.name_box, h.name_untouched())) {
                 SetFocus(name_box);
+                if untouched {
+                    SendMessageW(name_box, EM_SETSEL, 0, -1);
+                }
             }
         }
         After::Menu(m, at) => {
@@ -1229,8 +1389,22 @@ unsafe fn paint(hwnd: HWND) {
         }
         h.ui.scroll = h.ui.scroll.clamp(0.0, h.max_scroll().max(0.0));
         h.view.add = h.add.clone();
+        // Not the kinds they turned off themselves. Those left out at first
+        // (`show`) are here: nobody would know that Voltray saw the device.
+        h.view.unread = h.unread.iter().filter(|u| get_setting(u.kind.show_setting().0) != Some(0)).cloned().collect();
+        h.view.help = match &h.ui.page {
+            Page::Help(k) => ask::help(k, &h.typed, &h.ask, &h.unread, &h.pc),
+            _ => None,
+        };
+        // Disconnected, or it has a level now.
+        if matches!(h.ui.page, Page::Help(_)) && h.view.help.is_none() {
+            h.go(Page::List);
+        }
         if h.ui.page == Page::Ask {
-            h.view.ask = ask::view(&h.ask, &h.add.found, &h.view.devices, &h.pc);
+            // The Bluetooth ones too: picking one opens "Help add this device".
+            let mut found = h.add.found.clone();
+            found.extend(h.unread.iter().filter(|u| u.bluetooth()).map(|u| hm::Found { key: u.key.clone(), name: u.name.clone(), sub: u.sub().into(), kind: u.kind, added: false }));
+            h.view.ask = ask::view(&h.ask, &found, &h.view.devices, &h.pc);
         }
         if h.ui.page == Page::Fix {
             h.view.fix = fix::view(h.seen.as_ref(), h.checking, &h.view.devices, h.view.show, h.view.hide_offline);
@@ -1453,12 +1627,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         let n = GetWindowTextW(lp as HWND, buf.as_mut_ptr(), buf.len() as i32);
                         let typed = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
                         with(|h| {
+                            if matches!(h.ui.page, Page::Help(_)) {
+                                h.typed = typed.clone();
+                                h.ask.copied = false;
+                            }
                             if let Some(key) = h.device_key().map(str::to_string) {
                                 h.change(&key, |p, d| {
                                     p.name = prefs::clean_name(&typed).filter(|n| *n != d.model);
                                 });
                             }
                         });
+                        InvalidateRect(hwnd, null(), 0);
                     }
                     EN_SETFOCUS | EN_KILLFOCUS => {
                         with(|h| {
@@ -1546,6 +1725,9 @@ pub fn snapshot(dir: &std::path::Path, percent: Option<u32>) -> String {
         overlay: Default::default(),
         add: AddView::default(),
         ask: Default::default(),
+        unread: Vec::new(),
+        polled: true,
+        help: None,
         update: hm::UpdateView::None,
         show: [true; Kind::ALL.len()],
         hide_offline: true,
@@ -1555,19 +1737,23 @@ pub fn snapshot(dir: &std::path::Path, percent: Option<u32>) -> String {
     let mut add_view = view.clone();
     add_view.add = AddView {
         found: vec![
-            Found { key: hm::SAMPLE_HEADSET.into(), name: "Arctis Nova 5".into(), sub: "SteelSeries dongle".into(), kind: Kind::Headset, added: true },
-            Found { key: "hid:258a:0150".into(), name: "Gaming KB".into(), sub: "USB receiver \u{b7} not known yet".into(), kind: Kind::Keyboard, added: false },
+            Found { key: hm::SAMPLE_HEADSET.into(), name: "Arctis Nova 5".into(), sub: tr("SteelSeries dongle").into(), kind: Kind::Headset, added: true },
+            Found { key: "hid:258a:0150".into(), name: "Gaming KB".into(), sub: trf("{} \u{b7} not known yet", &[&tr("USB receiver")]), kind: Kind::Keyboard, added: false },
         ],
         target: Some("hid:258a:0150".into()),
         step: Step::Pick,
         candidates: vec![
-            Candidate { value: 72, title: "Changed when it woke up".into(), sub: "Seen 3 times, between 70 and 72".into() },
-            Candidate { value: 1, title: "Always the same".into(), sub: "Probably on or off".into() },
+            Candidate { value: 72, title: tr("Changed when it woke up").into(), sub: trf("Seen {}, between {} and {}", &[&trf("{} times", &[&3]), &70, &72]) },
+            Candidate { value: 1, title: tr("Always the same").into(), sub: tr("Probably on or off").into() },
         ],
         note: None,
     };
     let mut ask_view = view.clone();
     ask_view.ask = ask::sample(&ask_view.devices);
+    let mut unread_view = view.clone();
+    let (unread, help) = ask::sample_unread();
+    let help_page = Page::Help(unread[0].key.clone());
+    (unread_view.unread, unread_view.help) = (unread, Some(help));
     let mut ov_view = view.clone();
     ov_view.overlay.on = true;
     ov_view.overlay.games = vec!["game.exe".into(), "shooter.exe".into(), "racing.exe".into()];
@@ -1584,6 +1770,8 @@ pub fn snapshot(dir: &std::path::Path, percent: Option<u32>) -> String {
         ("hub-look-dark", &view, true, Page::Look, Range::Day, 100),
         ("hub-add-dark", &add_view, true, Page::Add, Range::Day, 100),
         ("hub-ask-dark", &ask_view, true, Page::Ask, Range::Day, 100),
+        ("hub-unread-dark", &unread_view, true, Page::List, Range::Day, 100),
+        ("hub-help-dark", &unread_view, true, help_page, Range::Day, 100),
         ("hub-alerts-light", &view, false, Page::Alerts, Range::Day, 100),
         ("hub-fix-dark", &view, true, Page::Fix, Range::Day, 100),
         ("hub-settings-dark", &view, true, Page::Settings, Range::Day, 100),

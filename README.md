@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <sub>Windows 11 (64-bit) · English and French · open source (GPL-3.0) · formerly Battery Tray</sub>
+  <sub>Windows 11 (64-bit) · 7 languages · open source (GPL-3.0) · formerly Battery Tray</sub>
 </p>
 
 <p align="center">
@@ -50,7 +50,7 @@ Voltray works alongside them, and puts every brand in one place.
   once you close it.
 - **Made for games.** A reminder to plug in what won't last when a game starts, a small
   overlay when something gets low, and alerts that wait until you leave a full-screen game.
-- **Light and quiet.** A 1.2 MB setup and one small program: no driver, no Windows
+- **Light and quiet.** A 1.4 MB setup and one small program: no driver, no Windows
   service, no admin rights, no account.
 
 ## On your taskbar
@@ -126,9 +126,10 @@ see every line first, and nothing is public until you press **Submit** on GitHub
   <img src="docs/report.webp" alt="My device isn't recognised: pick the device and the problem, then see exactly what GitHub will get">
 </p>
 
-## Light or dark, English or French
+## Light or dark, in 7 languages
 
-It follows your Windows theme and language, or you can pick them.
+It follows your Windows theme and language, or you can pick them: English, Français, Deutsch, Español,
+Português (Brasil), Polski, 简体中文.
 
 <p align="center">
   <img src="docs/theme.webp" alt="The main window in dark and light">
@@ -147,6 +148,8 @@ of it is in this repository.
   be greeted before it answers, and a PlayStation controller on Bluetooth switches to its full
   reports, only if you turn on **Show its level**.
 - What Windows already knows: Bluetooth battery levels and Xbox controllers.
+- What AirPods and Beats broadcast over Bluetooth: a level for the left one, the right one and the
+  case, in steps of 10%. Voltray only listens, while yours are connected to the PC.
 - G HUB's numbers, and SteelSeries GG's for the Arctis Nova 5 / 5X so far, when they're
   running, through their local connection on this PC.
 
@@ -178,11 +181,11 @@ battery for.
 | Bluetooth | Any headset, earbuds, speaker, mouse, keyboard or controller whose battery Windows shows (AirPods, Galaxy Buds, JBL and Bose speakers…) |
 
 **Tried on real devices so far:** an Arctis Nova 5, a Logitech PRO Wireless mouse, an Xbox
-controller and a PS5 controller over Bluetooth, and a Bluetooth keyboard. All the others are read the way their
+controller and a PS5 controller over Bluetooth, AirPods Pro 2, and a Bluetooth keyboard. All the others are read the way their
 protocol is documented, with requests that only ask, but haven't been tried with Voltray
-yet: their page says "Not confirmed on this model yet". If yours shows a wrong level,
-right-click the tray icon and choose **My device isn't recognised…**: it helps confirm it
-for everyone.
+yet: their page says "Not confirmed on this model yet" and asks **Is this level right?** Answer
+Yes or No: you see a short report, and you choose whether to post it on GitHub or Discord. That's
+how a model gets its green tick for everyone.
 
 **PS5 and PS4 controllers over Bluetooth** don't give their level until an app asks. Voltray
 shows them as connected, with a **Show its level** switch on their page, off until you turn it

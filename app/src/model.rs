@@ -89,7 +89,7 @@ impl Kind {
             Kind::Headset => ("ShowHeadset", true, tr("Headsets")),
             Kind::Earbuds => ("ShowEarbuds", true, tr("Earbuds")),
             Kind::Mouse => ("ShowMouse", true, tr("Mice")),
-            Kind::Keyboard => ("ShowKeyboard", false, tr("Keyboards")),
+            Kind::Keyboard => ("ShowKeyboard", true, tr("Keyboards")),
             Kind::Controller => ("ShowController", true, tr("Controllers")),
             Kind::Speaker => ("ShowSpeaker", true, tr("Speakers")),
             Kind::Other => ("ShowOther", false, tr("Other Bluetooth devices")),
@@ -205,6 +205,8 @@ pub struct Options {
     /// With `--snapshot`: every screen at this scale, in percent, instead of
     /// each at its own (100% or 125%).
     pub scale: Option<u32>,
+    /// With `--snapshot`: in this language ("de"), not the user's.
+    pub lang: Option<String>,
     /// Show a sample low-battery and a sample charged notification and exit.
     pub test_alerts: bool,
     /// Open the main window once started; if Voltray is already running,
@@ -219,7 +221,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { interval: 20, low: 20, list: false, full: false, snapshot: None, scale: None, test_alerts: false, open: false, link: false, update_now: false }
+        Options { interval: 20, low: 20, list: false, full: false, snapshot: None, scale: None, lang: None, test_alerts: false, open: false, link: false, update_now: false }
     }
 }
 
@@ -239,7 +241,8 @@ pub const USAGE: &str = "voltray [--interval SECONDS] [--low PERCENT] [--list [-
 --list       write a diagnostics report of every detected device and exit\n\
              (paths and names removed, safe to share; add --full to keep them)\n\
 --snapshot DIR   draw the click panel, tray icons, in-game overlay and main window into DIR and exit\n\
-             (add --scale PERCENT, such as 200, for all of them at that size)\n\
+             (add --scale PERCENT, such as 200, for all of them at that size,\n\
+             and --lang CODE, such as de, for another language)\n\
 --test-alerts    show a sample low-battery and charged notification and exit\n\
 --open       open the main window once started\n\n\
 Which device types get an icon is set from the tray menu (Show).";
@@ -262,6 +265,7 @@ impl Options {
                 "--list" => o.list = true,
                 "--full" => o.full = true,
                 "--snapshot" => o.snapshot = Some(args.next().ok_or("--snapshot needs a folder")?),
+                "--lang" => o.lang = Some(args.next().ok_or("--lang needs a language, such as de")?),
                 "--scale" => {
                     let v = args.next().ok_or("--scale needs a value")?;
                     let n: u32 = v.parse().map_err(|_| format!("invalid --scale value: {v}"))?;

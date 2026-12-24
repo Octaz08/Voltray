@@ -69,7 +69,7 @@ pub fn exe_of(command: &str) -> Option<&str> {
 }
 
 #[cfg(windows)]
-pub use win::{close_running, move_in, Moved};
+pub use win::{close_running, copy_settings, key_exists, move_in, Moved, KEY, NAME};
 
 #[cfg(windows)]
 mod win {
@@ -84,8 +84,8 @@ mod win {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
     /// Its names in the registry and in Windows' "Start with Windows" list.
-    const NAME: &str = "BatteryTray";
-    const KEY: &str = r"Software\BatteryTray";
+    pub const NAME: &str = "BatteryTray";
+    pub const KEY: &str = r"Software\BatteryTray";
     const AUMID_KEY: &str = r"Software\Classes\AppUserModelId\BatteryTray.App";
     const LINK_KEY: &str = r"Software\Classes\battery-tray";
     const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BatteryTray";
@@ -132,8 +132,8 @@ mod win {
         let had = key_exists(KEY);
         let mut moved = None;
         if had && winutil::get_setting(DONE).is_none() {
-            let choice = carried(winutil::autostart_seen(winutil::RUN_VALUE, winutil::APP_KEY), winutil::autostart_seen(NAME, KEY));
-            let settings = copy_settings();
+            let choice = carried(winutil::autostart_seen(winutil::RUN_VALUE, winutil::app_key()), winutil::autostart_seen(NAME, KEY));
+            let settings = copy_settings(KEY);
             // Its icons showed the number unless told otherwise; Voltray's start
             // as a ring. Nobody's taskbar changes by itself: 0 is the number.
             if winutil::get_setting("TrayStyle").is_none() {
@@ -184,7 +184,7 @@ mod win {
         (unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, k.as_ptr(), 0, KEY_READ, &mut out) } == ERROR_SUCCESS).then_some(out)
     }
 
-    fn key_exists(key: &str) -> bool {
+    pub fn key_exists(key: &str) -> bool {
         let Some(k) = open(key) else { return false };
         unsafe { RegCloseKey(k) };
         true
@@ -195,13 +195,13 @@ mod win {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, k.as_ptr()) };
     }
 
-    /// Copies each setting as it is, except those Voltray has already (the
+    /// Copies each setting under `from` as it is, except those Voltray has already (the
     /// setup writes one before the first start). The list of icons already
     /// moved to the taskbar (a key of its own) stays behind: Voltray's icons
     /// are new to Windows. False if anything couldn't be read or written.
-    fn copy_settings() -> bool {
-        let Some(from) = open(KEY) else { return false };
-        let to = wide(winutil::APP_KEY);
+    pub fn copy_settings(from: &str) -> bool {
+        let Some(from) = open(from) else { return false };
+        let to = wide(winutil::app_key());
         let (mut max_name, mut max_data) = (0u32, 0u32);
         let mut ok = true;
         unsafe {

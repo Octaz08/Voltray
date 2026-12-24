@@ -101,8 +101,10 @@ mod pen {
                         return None;
                     }
                     let weight = DWRITE_FONT_WEIGHT(weight as i32);
+                    // The locale picks the font for what Segoe UI doesn't have: with
+                    // "en-us", Chinese could come out in a Japanese font.
                     let f = factory
-                        .CreateTextFormat(&name, fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px as f32, &HSTRING::from("en-us"))
+                        .CreateTextFormat(&name, fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px as f32, &HSTRING::from("zh-cn"))
                         .ok()?;
                     f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
                     Some(f)

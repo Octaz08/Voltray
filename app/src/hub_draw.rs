@@ -12,7 +12,7 @@
 use crate::a11y::{Node, Role};
 use crate::ask::{self, Problem};
 use crate::fix::{self, Fix};
-use crate::i18n::{pct, tr, trf};
+use crate::i18n::{lower_first, pct, tr, trf};
 use crate::hub_model::{self as hm, Device, Ink, Mark, Range, Seg, Step, View};
 use crate::icon::{self, Mask};
 use crate::logo;
@@ -22,7 +22,8 @@ use crate::overlay_model as om;
 use crate::pictogram::Bolt;
 use crate::overlay_draw::{self as od, coverage, fill_with, fit_text, pictogram, rrect, Picture, Rgb, Target, Text};
 use crate::panel_model::Tone;
-use crate::prefs::{WARN_MAX, WARN_MIN};
+use crate::prefs::{Answer, WARN_MAX, WARN_MIN};
+use crate::unread::{Unread, Why};
 
 const fn hex(v: u32) -> Rgb {
     [((v >> 16) & 255) as f32 / 255.0, ((v >> 8) & 255) as f32 / 255.0, (v & 255) as f32 / 255.0]
@@ -143,6 +144,8 @@ pub enum Page {
     List,
     Device(String),
     Add,
+    /// "Help add this device", for one of the connected devices without a level.
+    Help(String),
     /// "My device isn't recognised".
     Ask,
     Alerts,
@@ -194,6 +197,9 @@ pub struct Ui {
     pub focus: Option<(bool, Hit)>,
     /// Draw a frame around it: from the first key until the next click.
     pub ring: bool,
+    /// They said the level is right: the report they can share, until they
+    /// close it or leave the page.
+    pub works: Option<ask::Works>,
 }
 
 impl Default for Ui {
@@ -210,6 +216,7 @@ impl Default for Ui {
             pick: 0,
             focus: None,
             ring: false,
+            works: None,
         }
     }
 }
@@ -272,6 +279,8 @@ pub enum Hit {
     Report,
     /// The project's GitHub issues page.
     Issues,
+    /// The Voltray Discord, in the browser.
+    Discord,
     // Add a device.
     Found(String),
     StartScan,
@@ -280,6 +289,11 @@ pub enum Hit {
     Candidate(usize),
     UseThis,
     ScanAgain,
+    /// "Is this level right?"
+    Right(Answer),
+    ShareGitHub,
+    ShareDiscord,
+    ShareClose,
     // My device isn't recognised.
     /// Open it for this device.
     AskFor(String),
@@ -290,6 +304,12 @@ pub enum Hit {
     AskStop,
     AskCopy,
     AskOpen,
+    // Help add this device.
+    HelpGitHub,
+    /// Copy the text and open the Discord.
+    HelpDiscord,
+    /// A connected device without a level isn't wanted here.
+    HideUnread(String),
 }
 
 /// Which setting a slider sets.
@@ -562,6 +582,8 @@ impl P<'_> {
         };
         let my = bx.y + (bx.h - m.h as f32) / 2.0;
         let (ix, iy) = (mx.round() as i32, my.round() as i32);
+        #[cfg(test)]
+        previews::DRAWN.with_borrow_mut(|d| d.push((s.to_string(), kept.clone(), Rect { x: mx, y: my, w: m.w as f32, h: m.h as f32 })));
         self.said.push(Said::Text { s: s.to_string(), rect: Rect { x: mx, y: my, w: m.w as f32, h: m.h as f32 }, size, weight });
         // ClearType where Windows uses it: drawn for the colour under the text.
         let bg = self.under(ix, iy, m.w, m.h);
@@ -573,27 +595,38 @@ impl P<'_> {
         m.w as f32 / self.s
     }
 
+    /// `text` in a slightly smaller size when it's too long for the box (down to
+    /// three quarters), before it's cut.
+    #[allow(clippy::too_many_arguments)]
+    fn text_fit(&mut self, s: &str, x: f32, y: f32, w: f32, h: f32, size: f32, weight: u16, c: Rgb) {
+        let mut z = size;
+        while z > size * 0.75 && self.t.text(s, z * self.s, weight).w as f32 > w * self.s {
+            z -= 0.5;
+        }
+        self.text(s, x, y, w, h, z, weight, c, Align::Left);
+    }
+
     /// Words on as many lines as they need, each at most `max_w` wide.
     fn wrap(&mut self, s: &str, size: f32, weight: u16, max_w: f32) -> Vec<String> {
         let mut lines = Vec::new();
         let mut cur = String::new();
         // Only plain spaces break a line (a no-break space keeps French
         // "texte :" together), and never between a number and its unit.
-        let mut words: Vec<String> = Vec::new();
-        for w in s.split(' ').filter(|w| !w.is_empty()) {
+        // Chinese breaks between its characters.
+        let mut words: Vec<(bool, String)> = Vec::new();
+        for (space, w) in crate::langs::pieces(s) {
             match words.last_mut() {
-                Some(last) if matches!(w.trim_end_matches(['.', ',', ')']), "h" | "min" | "%") && last.ends_with(|c: char| c.is_ascii_digit()) => {
+                Some((_, last)) if space && matches!(w.trim_end_matches(['.', ',', ')']), "h" | "min" | "%") && last.ends_with(|c: char| c.is_ascii_digit()) => {
                     last.push(' ');
-                    last.push_str(w);
+                    last.push_str(&w);
                 }
-                _ => words.push(w.to_string()),
+                _ => words.push((space, w)),
             }
         }
-        for word in words {
-            let word = word.as_str();
-            let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        for (space, word) in words {
+            let next = if space && !cur.is_empty() { format!("{cur} {word}") } else { format!("{cur}{word}") };
             if !cur.is_empty() && self.measure(&next, size, weight) > max_w {
-                lines.push(std::mem::replace(&mut cur, word.to_string()));
+                lines.push(std::mem::replace(&mut cur, word));
             } else {
                 cur = next;
             }
@@ -609,6 +642,13 @@ impl P<'_> {
         let (cx, cy) = self.centre(cx, cy);
         let g = pictogram(kind, px, cx, cy);
         draw_mask(self.pic, &g, (cx - g.w as f32 / 2.0).round() as i32, (cy - g.h as f32 / 2.0).round() as i32, c, 1.0, usize::MAX);
+    }
+
+    /// Discord's logo, `w` wide, its middle at (cx, cy).
+    fn discord(&mut self, cx: f32, cy: f32, w: f32) {
+        let (cx, cy) = self.centre(cx, cy);
+        let g = crate::discord::logo((w * self.s).round() as usize);
+        draw_mask(self.pic, &g, (cx - g.w as f32 / 2.0).round() as i32, (cy - g.h as f32 / 2.0).round() as i32, rgbf(crate::discord::COLOR), 1.0, usize::MAX);
     }
 
     fn bolt(&mut self, x: f32, y: f32, h: f32, c: Rgb) {
@@ -1171,6 +1211,7 @@ pub fn render(v: &View, ui: &Ui, w: usize, h: usize, s: f32, dark: bool, t: &mut
     let content_h = match (&ui.page, device) {
         (Page::Device(_), Some(d)) => device_page(&mut p, v, ui, d, x0, cw, &mut f),
         (Page::Add, _) => add_page(&mut p, v, ui, x0, cw),
+        (Page::Help(_), _) if v.help.is_some() => help_page(&mut p, v.help.as_ref().unwrap(), ui, x0, cw, &mut f),
         (Page::Ask, _) => ask_page(&mut p, v, ui, x0, cw),
         (Page::Alerts, _) => alerts_page(&mut p, v, ui, x0, cw, &mut f),
         (Page::Overlay, _) => overlay_page(&mut p, v, ui, x0, cw),
@@ -1259,9 +1300,9 @@ fn state(v: &View, ui: &Ui, hit: &Hit) -> (Role, bool, String) {
     match hit {
         Hit::Go(page) => (Role::Link, *page == ui.page, String::new()),
         Hit::Sort | Hit::More(_) | Hit::OvGames => menu(String::new()),
-        Hit::Open(_) | Hit::Back | Hit::Issues | Hit::AskFor(_) | Hit::AskOpen => link,
+        Hit::Open(_) | Hit::Back | Hit::Issues | Hit::Discord | Hit::AskFor(_) | Hit::AskOpen | Hit::HelpGitHub | Hit::HelpDiscord | Hit::ShareGitHub | Hit::ShareDiscord => link,
         Hit::Refresh | Hit::Remind | Hit::ShowHidden | Hit::CancelRemind | Hit::UpdateNow | Hit::OvTry | Hit::Fix(_) | Hit::Report => button,
-        Hit::StartScan | Hit::ShowCaught | Hit::CancelScan | Hit::UseThis | Hit::ScanAgain | Hit::AskScan | Hit::AskStop | Hit::AskCopy => button,
+        Hit::StartScan | Hit::ShowCaught | Hit::CancelScan | Hit::UseThis | Hit::ScanAgain | Hit::AskScan | Hit::AskStop | Hit::AskCopy | Hit::Right(_) | Hit::ShareClose | Hit::HideUnread(_) => button,
         Hit::Range(r) => radio(ui.range == *r),
         Hit::Icon(k) => radio(device.is_some_and(|d| d.e.kind == *k)),
         Hit::Color(i) => radio(device.is_some_and(|d| d.e.color == *i)),
@@ -1301,7 +1342,7 @@ fn state(v: &View, ui: &Ui, hit: &Hit) -> (Role, bool, String) {
         Hit::Candidate(i) => radio(ui.pick == *i),
         Hit::AskPick(k) => radio(v.ask.state.target.as_ref() == Some(k)),
         Hit::AskProblem(q) => radio(v.ask.state.problem == *q),
-        Hit::AskTick => check(v.ask.state.with_scan),
+        Hit::AskTick => check(if matches!(ui.page, Page::Help(_)) { v.help.as_ref().is_some_and(|h| h.with_scan) } else { v.ask.state.with_scan }),
     }
 }
 
@@ -1310,15 +1351,25 @@ fn state(v: &View, ui: &Ui, hit: &Hit) -> (Role, bool, String) {
 fn spoken(v: &View, ui: &Ui, hit: &Hit, on_it: &str, value: &str) -> String {
     let about = |what: &str| if on_it.is_empty() { what.to_string() } else { format!("{what}, {on_it}") };
     match hit {
-        Hit::More(k) => trf("More for {}", &[&v.devices.iter().find(|d| &d.key == k).map_or("", |d| d.e.name.as_str())]),
+        Hit::More(k) => {
+            let device = v.devices.iter().find(|d| &d.key == k).map(|d| d.e.name.as_str());
+            let name = device.or_else(|| v.unread.iter().find(|u| &u.key == k).map(|u| u.name.as_str()));
+            trf("More for {}", &[&name.unwrap_or("")])
+        }
+        Hit::Go(Page::Help(k)) | Hit::HideUnread(k) => about(v.unread.iter().find(|u| &u.key == k).map_or("", |u| u.name.as_str())),
         Hit::Back => tr("Devices").to_string(),
         Hit::Open(k) if ui.page == Page::List => v.devices.iter().find(|d| &d.key == k).map_or_else(String::new, |d| device_words(v, d)),
         Hit::Icon(k) => format!("{}, {}", tr("Icon"), k.label()),
         Hit::Color(i) => format!("{}, {}", tr("Colour"), [tr("Blue"), tr("Teal"), tr("Violet"), tr("Pink"), tr("Orange"), tr("Grey")][(*i).min(5)]),
         Hit::Slider | Hit::DefaultSlider => tr("Warn me at").to_string(),
         Hit::StartSlider => tr("Devices under").to_string(),
+        Hit::Name if matches!(ui.page, Page::Help(_)) => tr("Brand and model, as on the box").to_string(),
         Hit::Name => tr("Name").to_string(),
+        Hit::Right(Answer::Closed) => tr("Close").to_string(),
+        Hit::Right(_) => format!("{}, {on_it}", tr("Is this level right?")),
         Hit::OvCorner(c) => format!("{}, {}", tr("Corner"), c.label()),
+        // Only its arrow when the window is narrow.
+        Hit::Refresh => tr("Refresh").to_string(),
         // The words on it are its value.
         Hit::Sound => tr("Sound").to_string(),
         Hit::Language => tr("Language").to_string(),
@@ -1402,7 +1453,20 @@ fn nav(p: &mut P, v: &View, ui: &Ui, win_h: f32) {
     for (i, l) in lines.iter().enumerate() {
         p.text(l, 26.0, by + 38.0 + i as f32 * 18.0, NAV_W - 50.0, 18.0, 12.5, 400, pal.sub, Align::Left);
     }
-    p.text(&trf("Version {}", &[&env!("CARGO_PKG_VERSION")]), 24.0, win_h - 30.0, NAV_W - 40.0, 18.0, 12.0, 400, pal.faint, Align::Left);
+    // The Discord, at the bottom. In a window too low for both, it takes the
+    // version's place (Settings says it too).
+    let fits = by + box_h + 8.0 <= win_h - 78.0;
+    let dy = if fits { win_h - 78.0 } else { (by + box_h + 6.0).max(win_h - 78.0) };
+    if ui.hover.as_ref() == Some(&Hit::Discord) {
+        p.fill(8.0, dy, NAV_W - 16.0, 36.0, 4.0, pal.nav_sel, 0.7);
+    }
+    p.discord(32.0, dy + 18.0, 18.0);
+    p.text(tr("Join us on Discord"), 52.0, dy, NAV_W - 92.0, 36.0, 14.0, 400, pal.text, Align::Left);
+    p.icon(Icon::Out, NAV_W - 36.0, dy + 12.0, 12.0, pal.faint);
+    p.hit(8.0, dy, NAV_W - 16.0, 36.0, Hit::Discord);
+    if fits {
+        p.text(&trf("Version {}", &[&env!("CARGO_PKG_VERSION")]), 24.0, win_h - 30.0, NAV_W - 40.0, 18.0, 12.0, 400, pal.faint, Align::Left);
+    }
 }
 
 /// A page's big title (and maybe a line under it); returns where the content starts.
@@ -1427,9 +1491,14 @@ fn list_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32, f: &mut Frame) -> f
     // Sort, Refresh, Add a device: right-aligned next to the title, or under
     // it when the window is too narrow for both (longer words in French).
     let add_w = p.measure(tr("+  Add a device"), 14.0, 600) + 32.0;
-    let ref_w = p.measure(tr("Refresh"), 14.0, 400) + 54.0;
+    let mut ref_w = p.measure(tr("Refresh"), 14.0, 400) + 54.0;
     let sort = trf("Sort: {}", &[&v.look.sort.label()]);
     let sort_w = p.measure(&sort, 14.0, 400) + 52.0;
+    // Still too wide at the narrowest window: Refresh keeps only its arrow.
+    let refresh_word = add_w + ref_w + sort_w + 16.0 <= cw;
+    if !refresh_word {
+        ref_w = 48.0;
+    }
     let buttons_w = add_w + ref_w + sort_w + 16.0;
     let subtitle = hm::subtitle(v);
     let title_w = p.measure(tr("Devices"), 28.0, 600).max(p.measure(&subtitle, 13.0, 400).min(300.0));
@@ -1443,7 +1512,9 @@ fn list_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32, f: &mut Frame) -> f
     bx -= ref_w + 8.0;
     button(p, ui, "", bx, by, ref_w, 34.0, Hit::Refresh, false);
     p.icon(Icon::Refresh, bx + 16.0, by + 9.0, 16.0, pal.text);
-    p.text(tr("Refresh"), bx + 40.0, by, ref_w - 48.0, 34.0, 14.0, 400, pal.text, Align::Left);
+    if refresh_word {
+        p.text(tr("Refresh"), bx + 40.0, by, ref_w - 48.0, 34.0, 14.0, 400, pal.text, Align::Left);
+    }
     bx -= sort_w + 8.0;
     button(p, ui, "", bx, by, sort_w, 34.0, Hit::Sort, false);
     p.text(&sort, bx + 14.0, by, sort_w - 40.0, 34.0, 14.0, 400, pal.text, Align::Left);
@@ -1504,13 +1575,17 @@ fn list_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32, f: &mut Frame) -> f
             list.insert(at, dragged.unwrap());
         }
     }
-    let n = list.len() + 1;
+    let unread: Vec<&Unread> = v.unread_cards(ui.show_hidden).collect();
+    let n = list.len() + unread.len() + 1;
     for i in 0..n {
         let (cx, cy) = cell(i);
         match list.get(i) {
             Some(d) if dragged.is_some_and(|g| g.key == d.key) => {}
             Some(d) => device_card(p, v, ui, d, cx, cy, card_w, false),
-            None => add_card(p, ui, cx, cy, card_w),
+            None => match unread.get(i - list.len()) {
+                Some(u) => unread_card(p, ui, u, cx, cy, card_w),
+                None => add_card(p, ui, cx, cy, card_w),
+            },
         }
     }
     y += n.div_ceil(cols) as f32 * (CARD_H + GAP);
@@ -1662,6 +1737,50 @@ fn level_ring(p: &mut P, d: &Device, cx: f32, cy: f32, rad: f32, c: Rgb) {
     }
 }
 
+/// A connected device without a level: why, and "Help add it".
+fn unread_card(p: &mut P, ui: &Ui, u: &Unread, x: f32, y: f32, w: f32) {
+    let pal = p.pal;
+    p.card(x, y, w, CARD_H);
+    p.fill(x + 16.0, y + 16.0, 40.0, 40.0, 8.0, pal.off, 0.18);
+    p.glyph(u.kind, x + 36.0, y + 36.0, 20.0, pal.sub);
+    p.text(&u.name, x + 68.0, y + 16.0, w - 116.0, 20.0, 14.5, 600, pal.text, Align::Left);
+    p.text(u.sub(), x + 68.0, y + 36.0, w - 116.0, 18.0, 12.5, 400, pal.sub, Align::Left);
+    let more = Hit::More(u.key.clone());
+    let (mx, my) = (x + w - 44.0, y + 14.0);
+    if ui.hover.as_ref() == Some(&more) {
+        p.fill(mx, my, 30.0, 28.0, 4.0, pal.control_hover, 1.0);
+    }
+    p.icon(Icon::Dots, mx + 7.0, my + 6.0, 16.0, pal.sub);
+    p.hit(mx, my, 30.0, 28.0, more);
+    let rad = 47.0;
+    let (rcx, rcy) = (x + 19.0 + rad, y + 125.0);
+    p.ring(rcx, rcy, rad, (rad / 12.0f32).max(2.5), pal.track, 1.0);
+    p.text("\u{2014}", rcx - rad, rcy - 20.0, rad * 2.0, 40.0, 28.0, 600, pal.faint, Align::Center);
+
+    // What's going on, then the buttons under it: the words take up to four lines.
+    let (title, why) = u.words();
+    let rx = rcx + rad + 22.0;
+    let rw = x + w - 16.0 - rx;
+    let lines = p.wrap(why, 12.5, 400, rw);
+    let ty = y + if lines.len() > 3 { 64.0 } else { 74.0 };
+    p.text(title, rx, ty, rw, 22.0, 13.0, 600, pal.text, Align::Left);
+    for (i, l) in lines.iter().enumerate() {
+        p.text(l, rx, ty + 23.0 + i as f32 * 17.0, rw, 17.0, 12.5, 400, pal.sub, Align::Left);
+    }
+    let by = (ty + 23.0 + lines.len() as f32 * 17.0 + 10.0).max(y + 158.0);
+    let help = tr("Help add it");
+    let bw = (p.measure(help, 14.0, 600) + 22.0).min(rw);
+    button(p, ui, help, rx, by, bw, 34.0, Hit::Go(Page::Help(u.key.clone())), u.why == Why::Unknown);
+    if u.why == Why::Unsure && !u.hidden {
+        let hide = tr("Hide");
+        let hw = p.measure(hide, 14.0, 400) + 22.0;
+        // When the words are too long for both, it's in the "..." menu only.
+        if bw + 8.0 + hw <= rw + 4.0 {
+            button(p, ui, hide, rx + bw + 8.0, by, hw, 34.0, Hit::HideUnread(u.key.clone()), false);
+        }
+    }
+}
+
 fn add_card(p: &mut P, ui: &Ui, x: f32, y: f32, w: f32) {
     let pal = p.pal;
     let hit = Hit::Go(Page::Add);
@@ -1708,7 +1827,7 @@ fn device_page(p: &mut P, v: &View, ui: &Ui, d: &Device, x0: f32, cw: f32, f: &m
     let (level, footer) = (d.pct(), d.footer(v.now, v.tz));
     let level_w = p.measure(&level, 44.0, 600);
     let footer_w = p.measure(&footer, 13.0, 400);
-    let sub = format!("{} \u{b7} {}", hm::source_label(&d.source), d.status().to_lowercase());
+    let sub = format!("{} \u{b7} {}", hm::source_label(&d.source), lower_first(d.status()));
     let full_w = cw - (tx - x0) - 72.0;
     let side_w = full_w - level_w.max(footer_w) - 20.0;
     let fits = p.measure(&d.e.name, 28.0, 600) <= side_w && p.measure(&sub, 13.0, 400) <= side_w;
@@ -1725,6 +1844,11 @@ fn device_page(p: &mut P, v: &View, ui: &Ui, d: &Device, x0: f32, cw: f32, f: &m
         let fx = x0 + level_w + 16.0;
         p.text(&footer, fx, 122.0, cw - (fx - x0), 20.0, 13.0, 400, pal.sub, Align::Left);
         172.0
+    };
+    let top = match &ui.works {
+        Some(w) if w.key == d.key => top + share_card(p, ui, w, x0, top, cw) + GAP,
+        _ if d.asks_right() => top + right_card(p, ui, x0, top, cw) + GAP,
+        _ => top,
     };
     let two = cw >= 760.0;
     let rw = if two { ((cw - GAP) * 0.36).clamp(320.0, 400.0) } else { cw };
@@ -1766,7 +1890,11 @@ fn device_page(p: &mut P, v: &View, ui: &Ui, d: &Device, x0: f32, cw: f32, f: &m
             Range::Day if used => tr("Not used in the last 24 hours."),
             _ => tr("Nothing yet: the chart fills in while Voltray runs."),
         };
-        p.text(why, gx, gy, gw, gh, 13.0, 400, pal.faint, Align::Center);
+        let lines = p.wrap(why, 13.0, 400, gw);
+        for (i, l) in lines.iter().enumerate() {
+            let up = (lines.len() - 1) as f32 * 9.0;
+            p.text(l, gx, gy - up + i as f32 * 18.0, gw, gh, 13.0, 400, pal.faint, Align::Center);
+        }
     } else {
         p.chart(gx, gy, gw, gh, &segs, inks(pal, d), ink_col, 0.18, 2.5 * p.s);
     }
@@ -1846,6 +1974,131 @@ fn device_page(p: &mut P, v: &View, ui: &Ui, d: &Device, x0: f32, cw: f32, f: &m
     y.max(ry) + PAD
 }
 
+/// "Is this level right?", on a model nobody has confirmed. Returns its height.
+fn right_card(p: &mut P, ui: &Ui, x: f32, y: f32, w: f32) -> f32 {
+    let pal = p.pal;
+    let (ix, iw) = (x + 20.0, w - 40.0);
+    let title = tr("Is this level right?");
+    let sub = tr("Not confirmed on this model yet. Your answer helps the next owner.");
+    let answers = [(tr("Yes"), Answer::Yes), (tr("No"), Answer::No)];
+    let bw = answers.iter().map(|(l, _)| p.measure(l, 14.0, 600) + 36.0).fold(76.0, f32::max);
+    // The cross stays in the corner; the answers go under the text when
+    // there's no room next to it.
+    let buttons_w = bw * 2.0 + 8.0;
+    let text_w = p.measure(sub, 13.0, 400).max(p.measure(title, 15.0, 600)) + 4.0;
+    let beside = text_w + 20.0 + buttons_w + 40.0 <= iw;
+    let lines = p.wrap(sub, 13.0, 400, if beside { text_w } else { iw - 32.0 });
+    let text_h = 24.0 + lines.len() as f32 * 18.0;
+    let h = if beside { 76.0 } else { 16.0 + text_h + 12.0 + 36.0 + 18.0 };
+    p.card(x, y, w, h);
+    p.fill(x, y, w, h, 8.0, pal.accent, 0.07);
+    p.stroke(x, y, w, h, 8.0, 1.0, pal.accent, 0.55);
+    p.title(title, ix, y + 16.0, iw - 32.0);
+    for (i, l) in lines.iter().enumerate() {
+        p.text(l, ix, y + 40.0 + i as f32 * 18.0, iw, 18.0, 13.0, 400, pal.sub, Align::Left);
+    }
+    let (mut bx, by) = if beside { (x + w - 60.0 - buttons_w, y + 20.0) } else { (ix, y + 16.0 + text_h + 12.0) };
+    for (label, answer) in answers {
+        button(p, ui, label, bx, by, bw, 36.0, Hit::Right(answer), answer == Answer::Yes);
+        bx += bw + 8.0;
+    }
+    let (cx, cy) = (x + w - 28.0, if beside { y + 38.0 } else { y + 26.0 });
+    let hit = Hit::Right(Answer::Closed);
+    if ui.hover.as_ref() == Some(&hit) {
+        p.fill(cx - 14.0, cy - 14.0, 28.0, 28.0, 4.0, pal.control_hover, 1.0);
+    }
+    p.poly(&[(cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5)], false, 1.4, pal.sub, 1.0);
+    p.poly(&[(cx + 4.5, cy - 4.5), (cx - 4.5, cy + 4.5)], false, 1.4, pal.sub, 1.0);
+    p.hit(cx - 14.0, cy - 14.0, 28.0, 28.0, hit);
+    h
+}
+
+/// After Yes: every line of what they can share, and where. Returns its height.
+fn share_card(p: &mut P, ui: &Ui, works: &ask::Works, x: f32, y: f32, w: f32) -> f32 {
+    let pal = p.pal;
+    let (ix, iw) = (x + 20.0, w - 40.0);
+    let sub = match works.shared {
+        None => tr("Then this model gets its green tick for everyone. This is all that's in it:"),
+        Some(ask::Shared::GitHub) => tr("Press Submit on GitHub, and that's it. Thank you!"),
+        Some(ask::Shared::Discord) => tr("Copied. Paste it in #my-device on Discord. Thank you!"),
+    };
+    let sub_lines = p.wrap(sub, 13.0, 400, iw);
+    let checks = [tr("No user name or PC name"), tr("No folders or file paths"), tr("You post it, not Voltray")];
+    let two = iw >= 640.0;
+    let checks_w = if two { 236.0 } else { iw };
+    let box_w = if two { iw - checks_w - 20.0 } else { iw };
+    let what_w = works.rows.iter().map(|(k, _)| p.measure(k, 13.0, 400)).fold(0.0, f32::max) + 16.0;
+    let value_w = box_w - 32.0 - what_w;
+    let rows: Vec<Vec<String>> = works.rows.iter().map(|(_, s)| p.wrap(s, 13.0, 400, value_w)).collect();
+    let box_h = 24.0 + rows.iter().map(|l| l.len() as f32 * 20.0 + 2.0).sum::<f32>();
+    let check_lines: Vec<Vec<String>> = checks.iter().map(|c| p.wrap(c, 13.0, 400, checks_w - 26.0)).collect();
+    let checks_h = check_lines.iter().map(|l| l.len() as f32 * 18.0 + 8.0).sum::<f32>();
+    let body_h = if two { box_h.max(checks_h) } else { box_h + 14.0 + checks_h };
+
+    // The buttons, on more lines when they don't fit on one.
+    let close = if works.shared.is_some() { tr("Close") } else { tr("No thanks") };
+    let buttons = [(tr("Open on GitHub"), Hit::ShareGitHub), (tr("Copy and open Discord"), Hit::ShareDiscord), (close, Hit::ShareClose)];
+    let (mut bx, mut by) = (0.0, 0.0);
+    let mut spots = Vec::new();
+    for (label, hit) in &buttons {
+        let icon = if *hit == Hit::ShareClose { 0.0 } else { 26.0 };
+        let bw = p.measure(label, 14.0, 600) + 34.0 + icon;
+        if bx > 0.0 && bx + bw > iw {
+            bx = 0.0;
+            by += 42.0;
+        }
+        spots.push((bx, by, bw));
+        bx += bw + 8.0;
+    }
+    let top = 46.0 + sub_lines.len() as f32 * 18.0 + 14.0;
+    let h = top + body_h + 16.0 + by + 36.0 + 20.0;
+    p.card(x, y, w, h);
+    p.stroke(x, y, w, h, 8.0, 1.0, pal.accent, 0.55);
+    p.title(tr("Great! Want to share it?"), ix, y + 18.0, iw);
+    for (i, l) in sub_lines.iter().enumerate() {
+        p.text(l, ix, y + 46.0 + i as f32 * 18.0, iw, 18.0, 13.0, 400, pal.sub, Align::Left);
+    }
+    let oy = y + top;
+    p.fill(ix, oy, box_w, box_h, 6.0, pal.field, 1.0);
+    p.stroke(ix, oy, box_w, box_h, 6.0, 1.0, pal.border, 1.0);
+    let mut ly = oy + 12.0;
+    for ((what, _), value) in works.rows.iter().zip(&rows) {
+        p.text(what, ix + 16.0, ly, what_w, 20.0, 13.0, 400, pal.accent_ink, Align::Left);
+        for l in value {
+            p.text(l, ix + 16.0 + what_w, ly, value_w, 20.0, 13.0, 400, pal.text, Align::Left);
+            ly += 20.0;
+        }
+        ly += 2.0;
+    }
+    let (kx, mut ky) = if two { (ix + box_w + 20.0, oy + 6.0) } else { (ix, oy + box_h + 14.0) };
+    for l in &check_lines {
+        p.icon(Icon::Check, kx, ky + 1.0, 16.0, pal.charging);
+        for s in l {
+            p.text(s, kx + 26.0, ky, checks_w - 26.0, 18.0, 13.0, 400, pal.text, Align::Left);
+            ky += 18.0;
+        }
+        ky += 8.0;
+    }
+    let oy = oy + body_h + 16.0;
+    for ((label, hit), (dx, dy, bw)) in buttons.into_iter().zip(spots) {
+        let (bx, by) = (ix + dx, oy + dy);
+        let accent = hit == Hit::ShareGitHub;
+        let ink = if accent { pal.on_accent } else { pal.text };
+        if hit == Hit::ShareClose {
+            button(p, ui, label, bx, by, bw, 36.0, hit, false);
+            continue;
+        }
+        button(p, ui, "", bx, by, bw, 36.0, hit, accent);
+        if accent {
+            p.icon(Icon::Out, bx + 16.0, by + 10.0, 16.0, ink);
+        } else {
+            p.discord(bx + 24.0, by + 18.0, 18.0);
+        }
+        p.text(label, bx + 42.0, by, bw - 46.0, 36.0, 14.0, if accent { 600 } else { 400 }, ink, Align::Left);
+    }
+    h
+}
+
 /// The switch that lets Voltray ask a PlayStation controller on Bluetooth for its
 /// level, with what that changes. Returns its height.
 fn pad_level(p: &mut P, ui: &Ui, on: bool, x: f32, y: f32, w: f32) -> f32 {
@@ -1896,11 +2149,13 @@ fn health_card(p: &mut P, d: &Device, hs: &crate::health::Summary, x: f32, y: f3
     let (cx, cy, cw) = if side { (ix + left_w + 30.0, y + 66.0, iw - left_w - 30.0) } else { (ix, ly + 46.0, iw) };
     let top = hs.months.iter().filter_map(|(_, h)| *h).fold(0.0f32, f32::max);
     let scale = if top <= 0.0 { 10.0 } else { ((top * 1.15) / 10.0).ceil() * 10.0 };
-    let (gx, gw) = (cx + 38.0, cw - 38.0);
+    let unit = |frac: f32| trf("{} h", &[&((scale * frac).round() as u32)]);
+    let label_w = p.measure(&unit(1.0), 11.5, 400).max(34.0) + 1.0;
+    let (gx, gw) = (cx + label_w + 3.0, cw - label_w - 3.0);
     for frac in [0.0f32, 0.5, 1.0] {
         let gy = cy + chart_h - chart_h * frac;
         p.fill(gx, gy - 0.5, gw, 1.0, 0.0, if frac == 0.0 { pal.track } else { pal.grid }, 1.0);
-        p.text(&format!("{} h", (scale * frac).round() as u32), cx, gy - 9.0, 34.0, 18.0, 11.5, 400, pal.faint, Align::Left);
+        p.text(&unit(frac), cx, gy - 9.0, label_w, 18.0, 11.5, 400, pal.faint, Align::Left);
     }
     let slot = gw / hs.months.len().max(1) as f32;
     let bw = (slot * 0.56).max(3.0);
@@ -1914,7 +2169,9 @@ fn health_card(p: &mut P, d: &Device, hs: &crate::health::Summary, x: f32, y: f3
                 let bh = (chart_h * hv / scale).max(2.0);
                 p.fill(bx, cy + chart_h - bh, bw, bh, 3.0, pal.accent, if current { 1.0 } else { 0.5 });
                 if current || Some(i) == first_full {
-                    p.text(&hours_label(*hv), bx - 14.0, cy + chart_h - bh - 20.0, bw + 28.0, 18.0, 11.5, 600, if current { pal.text } else { pal.sub }, Align::Center);
+                    let label = hours_label(*hv);
+                    let lw = (bw + 28.0).max(p.measure(&label, 11.5, 600) + 1.0);
+                    p.text(&label, bx + (bw - lw) / 2.0, cy + chart_h - bh - 20.0, lw, 18.0, 11.5, 600, if current { pal.text } else { pal.sub }, Align::Center);
                 }
             }
             None => p.dashed(bx, cy + chart_h - 18.0, bw, 18.0, 3.0, pal.faint, 0.6),
@@ -1932,7 +2189,7 @@ fn health_card(p: &mut P, d: &Device, hs: &crate::health::Summary, x: f32, y: f3
 }
 
 fn hours_label(h: f32) -> String {
-    format!("{} h", h.round().max(1.0) as u32)
+    trf("{} h", &[&(h.round().max(1.0) as u32)])
 }
 
 fn yours(p: &mut P, ui: &Ui, d: &Device, x: f32, y: f32, w: f32, f: &mut Frame) -> f32 {
@@ -1963,7 +2220,7 @@ fn yours(p: &mut P, ui: &Ui, d: &Device, x: f32, y: f32, w: f32, f: &mut Frame) 
     }
     p.hit(ix, yy, iw, 36.0, Hit::Name);
     yy += 40.0;
-    let detected = if d.e.name == d.model { tr("As the device reports it").to_string() } else { format!("Detected as {}", d.model) };
+    let detected = if d.e.name == d.model { tr("As the device reports it").to_string() } else { trf("Detected as {}", &[&d.model]) };
     p.text(&detected, ix, yy, iw, 18.0, 12.0, 400, pal.faint, Align::Left);
 
     yy += 30.0;
@@ -2154,7 +2411,7 @@ fn scan_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32, min_h: f32) -
             );
         }
         Step::Ready => {
-            p.text(&trf("Let's find {}'s battery", &[&kind.your()]), ix, yy, iw, 34.0, 22.0, 600, pal.text, Align::Left);
+            p.text_fit(&trf("Let's find {}'s battery", &[&kind.your()]), ix, yy, iw, 34.0, 22.0, 600, pal.text);
             yy += 44.0;
             yy += p.para(
                 &trf(
@@ -2176,7 +2433,7 @@ fn scan_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32, min_h: f32) -
                 tr("Everything stays on this PC.").to_string(),
             ] {
                 p.icon(Icon::Check, ix, yy + 4.0, 16.0, pal.charging);
-                p.text(&line, ix + 26.0, yy, iw - 26.0, 24.0, 14.0, 400, pal.text, Align::Left);
+                p.text_fit(&line, ix + 26.0, yy, iw - 26.0, 24.0, 14.0, 400, pal.text);
                 yy += 28.0;
             }
             yy += 12.0;
@@ -2187,11 +2444,15 @@ fn scan_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32, min_h: f32) -
             let (cx, cy) = (ix + 74.0, yy + 74.0);
             p.ring(cx, cy, 62.0, 8.0, pal.track, 1.0);
             p.arc(cx, cy, 62.0, 8.0, *secs_left as f32 / 30.0, pal.accent_ink);
-            p.text(&format!("{secs_left} s"), cx - 60.0, cy - 30.0, 120.0, 40.0, 30.0, 600, pal.text, Align::Center);
+            p.text(&trf("{} s", &[&secs_left]), cx - 60.0, cy - 30.0, 120.0, 40.0, 30.0, 600, pal.text, Align::Center);
             p.text(tr("listening"), cx - 60.0, cy + 8.0, 120.0, 20.0, 13.0, 400, pal.sub, Align::Center);
             let tx = ix + 172.0;
             let tw = iw - 172.0;
-            p.text(&trf("Turn {} off, then on again", &[&kind.your()]), tx, yy + 14.0, tw, 32.0, 20.0, 600, pal.text, Align::Left);
+            let turn = p.wrap(&trf("Turn {} off, then on again", &[&kind.your()]), 20.0, 600, tw);
+            for (i, l) in turn.iter().enumerate() {
+                p.text(l, tx, yy + 14.0 + i as f32 * 26.0, tw, 32.0, 20.0, 600, pal.text, Align::Left);
+            }
+            yy += (turn.len().max(1) - 1) as f32 * 26.0;
             let caught_text = match caught {
                 0 => tr("Nothing caught yet.").to_string(),
                 1 => tr("1 message caught so far.").to_string(),
@@ -2199,12 +2460,15 @@ fn scan_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32, min_h: f32) -
             };
             p.text(&caught_text, tx, yy + 50.0, tw, 20.0, 13.5, 400, pal.sub, Align::Left);
             let bw = button_fit(p, ui, tr("Show what was caught"), tx, yy + 84.0, 36.0, Hit::ShowCaught, true);
-            button_fit(p, ui, tr("Cancel"), tx + bw + 8.0, yy + 84.0, 36.0, Hit::CancelScan, false);
+            // Under the other one where the words are too long for both.
+            let beside = bw + 8.0 + p.measure(tr("Cancel"), 14.0, 600) + 40.0 <= tw;
+            let (bx, by) = if beside { (tx + bw + 8.0, yy + 84.0) } else { (tx, yy + 128.0) };
+            button_fit(p, ui, tr("Cancel"), bx, by, 36.0, Hit::CancelScan, false);
         }
         Step::Pick => {
-            p.text(tr("Which number looks like your battery?"), ix, yy, iw, 34.0, 22.0, 600, pal.text, Align::Left);
+            p.text_fit(tr("Which number looks like your battery?"), ix, yy, iw, 34.0, 22.0, 600, pal.text);
             yy += 40.0;
-            p.text(&trf("If you don't know, pick the one that changed when {} woke up.", &[&kind.the()]), ix, yy, iw, 20.0, 13.5, 400, pal.sub, Align::Left);
+            p.text_fit(&trf("If you don't know, pick the one that changed when {} woke up.", &[&kind.the()]), ix, yy, iw, 20.0, 13.5, 400, pal.sub);
             yy += 32.0;
             if a.candidates.is_empty() {
                 yy += p.para(
@@ -2244,7 +2508,7 @@ fn scan_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32, min_h: f32) -
             link(p, ui, not_recognised(), ix, yy + 46.0, ask_for(a));
         }
         Step::Saved => {
-            p.text(&trf("Done: {} shows with the others", &[&kind.your()]), ix, yy, iw, 34.0, 22.0, 600, pal.text, Align::Left);
+            p.text_fit(&trf("Done: {} shows with the others", &[&kind.your()]), ix, yy, iw, 34.0, 22.0, 600, pal.text);
             yy += 44.0;
             yy += p.para(
                 tr("Voltray now listens for its level, read-only, like it does for the others. It updates whenever the device reports it."),
@@ -2292,7 +2556,7 @@ fn ask_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32) -> f32 {
     let pal = p.pal;
     let a = &v.ask;
     link(p, ui, tr("\u{2039}  Add a device"), x0, 18.0, Hit::Go(Page::Add));
-    p.text(tr("My device isn't recognised"), x0, 42.0, cw, 40.0, 28.0, 600, pal.text, Align::Left);
+    p.text_fit(tr("My device isn't recognised"), x0, 42.0, cw, 40.0, 28.0, 600, pal.text);
     let mut y = 84.0;
     y += p.para(tr("Send its details to the project on GitHub, so it can be added for everyone."), x0, y, cw, 13.0, 400, pal.sub, 18.0) + 18.0;
     let w = cw.min(860.0);
@@ -2443,6 +2707,157 @@ fn ask_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32) -> f32 {
     for (i, l) in note_lines.iter().enumerate() {
         let (nx, ny) = if note_beside { (ix + open_w + 12.0, oy + 9.0) } else { (ix, oy + 44.0 + i as f32 * 18.0) };
         p.text(l, nx, ny, iw, 18.0, 12.5, 400, pal.sub, Align::Left);
+    }
+    y + h + PAD
+}
+
+/// "Help add this device": what it is, typed by its owner, then the text to
+/// post, every line of it.
+fn help_page(p: &mut P, a: &ask::Help, ui: &Ui, x0: f32, cw: f32, f: &mut Frame) -> f32 {
+    let pal = p.pal;
+    link(p, ui, tr("\u{2039}  Devices"), x0, 18.0, Hit::Back);
+    p.text_fit(tr("Help add this device"), x0, 42.0, cw, 40.0, 28.0, 600, pal.text);
+    let mut y = 84.0;
+    y += p.para(tr("Voltray sees it but can't read its battery yet. These details show how it could."), x0, y, cw, 13.0, 400, pal.sub, 18.0) + 18.0;
+    let w = cw.min(860.0);
+    let (ix, iw) = (x0 + 20.0, w - 40.0);
+
+    // The device, and what it's called on its box.
+    let note = if a.device.bluetooth() { tr("Type it: the Bluetooth name can hold yours, so it's left out.") } else { tr("Correct it if you know better.") };
+    let field_w = 340.0f32.min(iw);
+    let beside = iw - field_w - 16.0 >= 220.0;
+    let note_w = if beside { iw - field_w - 16.0 } else { iw };
+    let note_lines = p.wrap(note, 12.5, 400, note_w);
+    let note_h = note_lines.len() as f32 * 17.0;
+    let h = 150.0 + if beside { 0.0 } else { note_h + 6.0 };
+    p.card(x0, y, w, h);
+    p.fill(ix, y + 18.0, 40.0, 40.0, 8.0, pal.off, 0.18);
+    p.glyph(a.device.kind, ix + 20.0, y + 38.0, 20.0, pal.sub);
+    p.text(&a.device.name, ix + 54.0, y + 19.0, iw - 54.0, 20.0, 14.5, 600, pal.text, Align::Left);
+    p.text(a.device.sub(), ix + 54.0, y + 39.0, iw - 54.0, 18.0, 12.5, 400, pal.sub, Align::Left);
+    p.text(tr("Brand and model, as on the box"), ix, y + 70.0, iw, 18.0, 12.5, 400, pal.sub, Align::Left);
+    let fy = y + 92.0;
+    p.fill(ix, fy, field_w, 36.0, 4.0, pal.field, 1.0);
+    p.stroke(ix, fy, field_w, 36.0, 4.0, 1.0, pal.border, 1.0);
+    if ui.name_focus {
+        p.fill(ix + 1.0, fy + 34.0, field_w - 2.0, 2.0, 1.0, pal.accent_ink, 1.0);
+    } else {
+        p.fill(ix + 3.0, fy + 35.0, field_w - 6.0, 1.0, 0.0, pal.sub, 0.6);
+    }
+    if !ui.live_name {
+        p.text(&a.typed, ix + 11.0, fy, field_w - 22.0, 36.0, 14.0, 400, pal.text, Align::Left);
+    }
+    let field = p.r(ix + 11.0, fy + 7.0, field_w - 22.0, 22.0);
+    if field.y >= p.top && field.y + field.h <= p.pic.h as f32 {
+        f.name_field = Some(field);
+    }
+    p.hit(ix, fy, field_w, 36.0, Hit::Name);
+    let (nx, ny) = if beside { (ix + field_w + 16.0, fy + 18.0 - note_h / 2.0) } else { (ix, fy + 42.0) };
+    for (i, l) in note_lines.iter().enumerate() {
+        p.text(l, nx, ny + i as f32 * 17.0, note_w, 17.0, 12.5, 400, pal.sub, Align::Left);
+    }
+    y += h + GAP;
+
+    // What a scan heard, for USB.
+    if a.can_scan {
+        let text = match a.listening {
+            Some((left, _)) => trf("Listening: {} s left. Turn {} off, then on again.", &[&left, &a.device.kind.the()]),
+            None if a.scanned => tr("Add what the scan caught (numbers only): it helps a lot.").to_string(),
+            None => tr("Add what a 30-second scan catches (numbers only): it helps a lot.").to_string(),
+        };
+        let (label, hit) = match a.listening {
+            Some(_) => (tr("Stop"), Hit::AskStop),
+            None if a.scanned => (tr("Scan again"), Hit::AskScan),
+            None => (tr("Scan now"), Hit::AskScan),
+        };
+        let bw = p.measure(label, 14.0, 400) + 36.0;
+        let ticks = a.scanned && a.listening.is_none();
+        let tx = ix + if ticks { 28.0 } else { 0.0 };
+        let tw = ix + iw - bw - 16.0 - tx;
+        let lines = p.wrap(&text, 13.0, 400, tw);
+        let h = (lines.len() as f32 * 20.0 + 28.0).max(58.0);
+        p.card(x0, y, w, h);
+        let ty = y + (h - lines.len() as f32 * 20.0) / 2.0;
+        if ticks {
+            checkbox(p, ix, ty + 1.0, a.with_scan, true);
+            p.hit(ix - 4.0, ty - 3.0, 32.0 + tw, lines.len() as f32 * 20.0 + 6.0, Hit::AskTick);
+        }
+        for (i, l) in lines.iter().enumerate() {
+            p.text(l, tx, ty + i as f32 * 20.0, tw, 20.0, 13.0, 400, pal.sub, Align::Left);
+        }
+        button(p, ui, label, ix + iw - bw, y + (h - 34.0) / 2.0, bw, 34.0, hit, false);
+        y += h + GAP;
+    }
+
+    // The text: every line of it, and nothing else.
+    let mut checks = vec![tr("No user name or PC name"), tr("No folders or file paths"), tr("You post it, not Voltray")];
+    if a.device.bluetooth() {
+        checks.insert(1, tr("No Bluetooth name or address"));
+    }
+    let two = iw >= 640.0;
+    let checks_w = if two { 236.0 } else { iw };
+    let box_w = if two { iw - checks_w - 20.0 } else { iw };
+    let what_w = a.rows.iter().map(|(k, _)| p.measure(k, 13.0, 400)).fold(0.0, f32::max) + 16.0;
+    let value_w = box_w - 32.0 - what_w;
+    let title_lines = p.wrap(&a.title, 13.0, 600, box_w - 32.0);
+    let rows: Vec<Vec<String>> = a.rows.iter().map(|(_, s)| p.wrap(s, 13.0, 400, value_w)).collect();
+    let box_h = 14.0 + title_lines.len() as f32 * 20.0 + 6.0 + rows.iter().map(|l| l.len() as f32 * 20.0 + 2.0).sum::<f32>() + 12.0;
+    let check_lines: Vec<Vec<String>> = checks.iter().map(|c| p.wrap(c, 13.0, 400, checks_w - 26.0)).collect();
+    let checks_h = check_lines.iter().map(|l| l.len() as f32 * 18.0 + 8.0).sum::<f32>();
+    let body_h = if two { box_h.max(checks_h) } else { box_h + 14.0 + checks_h };
+    let buttons = [(tr("Open on GitHub"), Hit::HelpGitHub), (tr("Copy and open Discord"), Hit::HelpDiscord)];
+    let widths = buttons.each_ref().map(|(l, _)| p.measure(l, 14.0, 600) + 60.0);
+    let stacked = widths[0] + 8.0 + widths[1] > iw;
+    let said = if a.copied { p.wrap(tr("Copied. Paste it in #my-device on Discord. Thank you!"), 12.5, 400, iw) } else { Vec::new() };
+    let h = 54.0 + body_h + 16.0 + 36.0 + if stacked { 42.0 } else { 0.0 } + if said.is_empty() { 0.0 } else { 8.0 + said.len() as f32 * 18.0 } + 20.0;
+    p.card(x0, y, w, h);
+    p.title(tr("What you'll post"), ix, y + 18.0, iw);
+    let by = y + 54.0;
+    p.fill(ix, by, box_w, box_h, 6.0, pal.field, 1.0);
+    p.stroke(ix, by, box_w, box_h, 6.0, 1.0, pal.border, 1.0);
+    let mut ly = by + 14.0;
+    for l in &title_lines {
+        p.text(l, ix + 16.0, ly, box_w - 32.0, 20.0, 13.0, 600, pal.text, Align::Left);
+        ly += 20.0;
+    }
+    ly += 6.0;
+    for ((what, _), value) in a.rows.iter().zip(&rows) {
+        p.text(what, ix + 16.0, ly, what_w, 20.0, 13.0, 400, pal.accent_ink, Align::Left);
+        for l in value {
+            p.text(l, ix + 16.0 + what_w, ly, value_w, 20.0, 13.0, 400, pal.text, Align::Left);
+            ly += 20.0;
+        }
+        ly += 2.0;
+    }
+    let (kx, mut ky) = if two { (ix + box_w + 20.0, by + 6.0) } else { (ix, by + box_h + 14.0) };
+    for l in &check_lines {
+        p.icon(Icon::Check, kx, ky + 1.0, 16.0, pal.charging);
+        for s in l {
+            p.text(s, kx + 26.0, ky, checks_w - 26.0, 18.0, 13.0, 400, pal.text, Align::Left);
+            ky += 18.0;
+        }
+        ky += 8.0;
+    }
+    let mut oy = by + body_h + 16.0;
+    let mut bx = ix;
+    for ((label, hit), bw) in buttons.into_iter().zip(widths) {
+        let accent = hit == Hit::HelpGitHub;
+        let ink = if accent { pal.on_accent } else { pal.text };
+        button(p, ui, "", bx, oy, bw, 36.0, hit, accent);
+        if accent {
+            p.icon(Icon::Out, bx + 16.0, oy + 10.0, 16.0, ink);
+        } else {
+            p.discord(bx + 24.0, oy + 18.0, 18.0);
+        }
+        p.text(label, bx + 42.0, oy, bw - 46.0, 36.0, 14.0, if accent { 600 } else { 400 }, ink, Align::Left);
+        if stacked && accent {
+            oy += 42.0;
+        } else {
+            bx += bw + 8.0;
+        }
+    }
+    for (i, l) in said.iter().enumerate() {
+        p.text(l, ix, oy + 44.0 + i as f32 * 18.0, iw, 18.0, 12.5, 400, pal.sub, Align::Left);
     }
     y + h + PAD
 }
@@ -3092,7 +3507,7 @@ fn overlay_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32) -> f32 {
     p.card(dx, dy, dw, dh);
     let (gx, gw) = (dx + 20.0, dw - 40.0);
     p.title(tr("Devices"), gx, dy + 16.0, gw);
-    p.text(tr("Shown in games. Untick the ones you don't need."), gx, dy + 40.0, gw, 18.0, 12.5, 400, pal.sub, Align::Left);
+    p.text_fit(tr("Shown in games. Untick the ones you don't need."), gx, dy + 40.0, gw, 18.0, 12.5, 400, pal.sub);
     dy += 70.0;
     for d in &devs {
         divider(p, gx, dy, gw);
@@ -3229,6 +3644,19 @@ fn look_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32) -> f32 {
 fn updates_card(p: &mut P, v: &View, ui: &Ui, x: f32, y: f32, w: f32) -> f32 {
     let pal = p.pal;
     let (ix, iw) = (x + 20.0, w - 40.0);
+    if crate::store::packaged() {
+        // Nothing to choose: the Store does it.
+        let line = p.wrap(tr("The Microsoft Store keeps Voltray up to date."), 14.0, 400, iw);
+        let end = y + 52.0 + line.len() as f32 * 22.0;
+        let h = end - y + 46.0;
+        p.card(x, y, w, h);
+        p.title(tr("Updates"), ix, y + 18.0, iw);
+        for (i, l) in line.iter().enumerate() {
+            p.text(l, ix, y + 52.0 + i as f32 * 22.0, iw, 24.0, 14.0, 400, pal.text, Align::Left);
+        }
+        p.text(&trf("You're on {}", &[&env!("CARGO_PKG_VERSION")]), ix, end + 6.0, iw, 20.0, 12.5, 400, pal.faint, Align::Left);
+        return h;
+    }
     let status = v.update.banner();
     let status_lines = status.as_ref().map(|(t, _)| p.wrap(t, 13.0, 400, iw - 140.0)).unwrap_or_default();
     let status_h = if status.is_some() { (status_lines.len() as f32 * 19.0).max(34.0) + 14.0 } else { 0.0 };
@@ -3417,7 +3845,7 @@ fn fix_page(p: &mut P, v: &View, ui: &Ui, x0: f32, cw: f32) -> f32 {
     p.circle(ix + 18.0, mid, 18.0, c, 0.16);
     p.icon(ic, ix + 10.0, mid - 8.0, 16.0, c);
     let ty = mid - (22.0 + lines.len() as f32 * 18.0) / 2.0;
-    p.text(&fix::headline(f), ix + 52.0, ty, tw, 22.0, 15.0, 600, pal.text, Align::Left);
+    p.text_fit(&fix::headline(f), ix + 52.0, ty, tw, 22.0, 15.0, 600, pal.text);
     for (i, l) in lines.iter().enumerate() {
         p.text(l, ix + 52.0, ty + 22.0 + i as f32 * 18.0, tw, 18.0, 12.5, 400, pal.sub, Align::Left);
     }
@@ -3652,11 +4080,11 @@ pub fn panel_sub(v: &View, d: &Device) -> String {
     match d.tone() {
         Tone::Off => format!("{} \u{b7} {}", if d.silent { tr("Connected") } else { tr("Asleep") }, d.footer(v.now, v.tz)),
         Tone::Charging => match d.footer(v.now, v.tz) {
-            f if d.level != Some(100) && d.minutes_to_full(v.now).is_some() => format!("{} \u{b7} {}", tr("Charging"), f.to_lowercase()),
+            f if d.level != Some(100) && d.minutes_to_full(v.now).is_some() => format!("{} \u{b7} {}", tr("Charging"), lower_first(&f)),
             f => f,
         },
         Tone::Low | Tone::Critical => match d.hours_left {
-            Some(h) => format!("{} \u{b7} {}", d.status(), crate::estimate::left_text(h).to_lowercase()),
+            Some(h) => format!("{} \u{b7} {}", d.status(), lower_first(&crate::estimate::left_text(h))),
             None => d.status().to_string(),
         },
         Tone::Normal => d.hours_left.map_or_else(|| hm::source_label(&d.source), crate::estimate::left_text),
@@ -3862,6 +4290,22 @@ mod tests {
         assert!(list.content_h > 5.0 * CARD_H);
     }
 
+    /// The Microsoft Store's version: its updates come from the Store, so
+    /// Settings has nothing to choose there, and everything else stays.
+    #[test]
+    #[cfg(not(windows))]
+    fn the_store_version_has_no_update_choices() {
+        crate::store::PRETEND.with(|p| p.set(true));
+        let v = sample_view();
+        let out = render(&v, &Ui { page: Page::Settings, ..Ui::default() }, 1280, 900, 1.0, true, &mut Blocks);
+        crate::store::PRETEND.with(|p| p.set(false));
+        let has = |h: &Hit| out.hits.iter().any(|(_, x)| x == h);
+        assert!(crate::look::UPDATES.iter().all(|&u| !has(&Hit::Updates(u))) && !has(&Hit::UpdateNow));
+        for want in [Hit::Autostart, Hit::HideOff, Hit::Report, Hit::Issues] {
+            assert!(has(&want), "{want:?}");
+        }
+    }
+
     #[test]
     fn other_pages() {
         let mut v = sample_view();
@@ -3980,6 +4424,72 @@ mod tests {
         assert_eq!(node(&v, Page::Device("m".into()), Hit::Color(1)).name, "Colour, Teal");
     }
 
+    /// On every page, and whole in the lowest window, in every language.
+    #[test]
+    fn the_discord_is_always_there() {
+        let v = previews::sample(crate::look::Look::default());
+        for l in crate::langs::LANGS.iter() {
+            crate::i18n::speak(l.code);
+            for page in [Page::List, Page::Alerts, Page::Settings, Page::Fix] {
+                for h in [520, 820] {
+                    let out = render(&v, &Ui { page: page.clone(), ..Ui::default() }, 760, h, 1.0, true, &mut Blocks);
+                    let r = rect_of(&out.hits, &Hit::Discord).unwrap();
+                    assert!(r.y + r.h <= h as f32, "{} {h}: {r:?}", l.code);
+                }
+            }
+        }
+        assert!(crate::discord::INVITE.starts_with("https://discord.gg/"));
+    }
+
+    #[test]
+    fn is_this_level_right() {
+        let (mut v, page) = previews::unconfirmed(sample_view());
+        let at = |v: &View, works: Option<ask::Works>, w: usize| render(v, &Ui { page: page.clone(), works, ..Ui::default() }, w, 1800, 1.0, true, &mut Blocks);
+        let answers = [Answer::Yes, Answer::No, Answer::Closed].map(Hit::Right);
+        let share = [Hit::ShareGitHub, Hit::ShareDiscord, Hit::ShareClose];
+        let works = ask::works(v.devices.iter().find(|d| page == Page::Device(d.key.clone())).unwrap(), &ask::Pc::default());
+        for w in [1280, 760] {
+            let out = at(&v, None, w);
+            assert!(answers.iter().all(|h| has(&out, h)) && !share.iter().any(|h| has(&out, h)), "{w}");
+            let out = at(&v, Some(works.clone()), w);
+            assert!(share.iter().all(|h| has(&out, h)) && !answers.iter().any(|h| has(&out, h)), "{w}");
+        }
+        // Answered, or about another device: nothing left on the page.
+        v.devices.iter_mut().for_each(|d| d.e.right = Some(Answer::Closed));
+        let other = ask::Works { key: "other".into(), ..works };
+        let out = at(&v, Some(other), 1280);
+        assert!(!answers.iter().chain(&share).any(|h| has(&out, h)));
+    }
+
+    /// Connected without a level: a card each, never silently missing.
+    #[test]
+    fn connected_without_a_level() {
+        let mut v = sample_view();
+        let (unread, help) = ask::sample_unread();
+        (v.unread, v.help) = (unread, Some(help));
+        let list = |v: &View, show_hidden: bool| render(v, &Ui { show_hidden, ..Ui::default() }, 1280, 1600, 1.0, true, &mut Blocks);
+        let to = |v: &View, i: usize| Hit::Go(Page::Help(v.unread[i].key.clone()));
+        let out = list(&v, false);
+        assert!((0..4).all(|i| has(&out, &to(&v, i)) && has(&out, &Hit::More(v.unread[i].key.clone()))));
+        // Only the one that may be on a cable has a Hide button.
+        let wide = render(&v, &Ui::default(), 760, 3000, 1.0, true, &mut Blocks);
+        assert!((0..4).all(|i| has(&wide, &Hit::HideUnread(v.unread[i].key.clone())) == (i == 1)));
+        v.unread[1].hidden = true;
+        let out = list(&v, false);
+        assert!(!has(&out, &to(&v, 1)) && has(&out, &Hit::ShowHidden) && has(&list(&v, true), &to(&v, 1)));
+        // A kind that's left out at first has its card. Nothing answered yet: no card.
+        v.show = [false; 7];
+        v.polled = false;
+        assert!(!has(&list(&v, true), &to(&v, 0)));
+        v.polled = true;
+        assert!([0, 2, 3].iter().all(|i| has(&list(&v, false), &to(&v, *i))));
+        for w in [1280, 760] {
+            let out = render(&v, &Ui { page: Page::Help(v.unread[0].key.clone()), ..Ui::default() }, w, 1600, 1.0, true, &mut Blocks);
+            assert!(out.name_field.is_some() && [Hit::Name, Hit::HelpGitHub, Hit::HelpDiscord, Hit::Back].iter().all(|h| has(&out, h)));
+            assert!(!has(&out, &Hit::AskScan));
+        }
+    }
+
     #[test]
     fn my_device_isnt_recognised() {
         let mut v = sample_view();
@@ -4080,8 +4590,15 @@ pub mod previews {
     use crate::prefs::{Defaults, Pref};
     use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 
+    thread_local! {
+        /// Every line of text drawn: whole, as cut to fit, and where.
+        pub static DRAWN: std::cell::RefCell<Vec<(String, String, Rect)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     pub struct FontText {
         fonts: Vec<(u16, FontVec)>,
+        /// Noto Sans CJK (stands in for Microsoft YaHei), regular and bold.
+        han: Vec<FontVec>,
     }
 
     impl FontText {
@@ -4092,7 +4609,12 @@ pub mod previews {
                 let bytes = std::fs::read(std::path::Path::new(&dir).join(f)).ok()?;
                 fonts.push((w, FontVec::try_from_vec(bytes).ok()?));
             }
-            Some(FontText { fonts })
+            let han = std::env::var("BT_PREVIEW_HAN").unwrap_or_else(|_| "/usr/share/fonts/opentype/noto".into());
+            let han = ["NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc"]
+                .iter()
+                .filter_map(|f| FontVec::try_from_vec_and_index(std::fs::read(std::path::Path::new(&han).join(f)).ok()?, 2).ok())
+                .collect();
+            Some(FontText { fonts, han })
         }
     }
 
@@ -4106,18 +4628,27 @@ pub mod previews {
             let mut x = 0.0f32;
             let mut placed = Vec::new();
             let mut prev = None;
+            let han = self.han.get((weight >= 600) as usize);
             for ch in s.chars() {
                 let id = font.glyph_id(ch);
+                if let Some(h) = han.filter(|_| id.0 == 0) {
+                    let hs = PxScale::from(px * h.height_unscaled() / h.units_per_em().unwrap_or(1000.0));
+                    let id = h.glyph_id(ch);
+                    placed.push((h, id.with_scale_and_position(hs, ab_glyph::point(x, asc))));
+                    x += h.as_scaled(hs).h_advance(id);
+                    prev = None;
+                    continue;
+                }
                 if let Some(p) = prev {
                     x += sf.kern(p, id);
                 }
-                placed.push(id.with_scale_and_position(scale, ab_glyph::point(x, asc)));
+                placed.push((font, id.with_scale_and_position(scale, ab_glyph::point(x, asc))));
                 x += sf.h_advance(id);
                 prev = Some(id);
             }
             let w = x.ceil() as usize + 1;
             let mut a = vec![0u8; w * h];
-            for g in placed {
+            for (font, g) in placed {
                 if let Some(o) = font.outline_glyph(g) {
                     let b = o.px_bounds();
                     o.draw(|gx, gy, c| {
@@ -4147,10 +4678,50 @@ pub mod previews {
         let now = 29_000_000u32;
         let defaults = Defaults { warn: 20, low_alerts: true, charged_alerts: false };
         let devices = hm::sample_devices(now);
-        let mut v = View { devices, now, tz: 60, updated_secs: 5, look, defaults, autostart: true, overlay: Default::default(), add: AddView::default(), ask: Default::default(), update: Default::default(), show: [true; 7], hide_offline: true, fix: Default::default() };
+        let mut v = View { devices, now, tz: 60, updated_secs: 5, look, defaults, autostart: true, overlay: Default::default(), add: AddView::default(), ask: Default::default(), unread: Vec::new(), polled: true, help: None, update: Default::default(), show: [true; 7], hide_offline: true, fix: Default::default() };
         v.fix = fix::sample(&v.devices);
         crate::hub_model::arrange(&mut v.devices, &v.look);
         v
+    }
+
+    /// With a mouse nobody has confirmed, and its page.
+    pub fn unconfirmed(mut v: View) -> (View, Page) {
+        let d = v.devices.iter_mut().find(|d| d.key == "m").unwrap();
+        (d.key, d.model, d.source, d.level) = ("rz:razer viper v3 pro".into(), "Razer Viper V3 Pro".into(), "Razer (dongle)".into(), Some(62));
+        d.e.name = "Viper V3 Pro".into();
+        let page = Page::Device(d.key.clone());
+        (v, page)
+    }
+
+    /// The report after Yes, for that mouse.
+    fn works(v: &View, shared: Option<ask::Shared>) -> Option<ask::Works> {
+        let hid = crate::found::HidInfo { vid: crate::razer::VID, pid: 0x00c1, usage_page: 1, usage: 2, product: "Razer Viper V3 Pro".into() };
+        let pc = ask::Pc { hid: vec![hid], windows: "Windows 11 24H2".into(), ..ask::Pc::default() };
+        Some(ask::Works { shared, ..ask::works(v.devices.iter().find(|d| d.key.starts_with("rz:")).unwrap(), &pc) })
+    }
+
+    /// "Is this level right?": asked, answered Yes, shared. Dark, light and narrow.
+    #[test]
+    #[ignore]
+    fn right_previews() {
+        let Some(mut t) = FontText::new() else {
+            eprintln!("no Inter fonts: set BT_PREVIEW_FONTS");
+            return;
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/previews");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (v, page) = unconfirmed(sample(Look::default()));
+        for (name, works, w, dark) in [
+            ("right-dark", None, 1280, true),
+            ("right-light", None, 1280, false),
+            ("right-narrow", None, 760, true),
+            ("right-yes-dark", works(&v, None), 1280, true),
+            ("right-yes-light", works(&v, Some(ask::Shared::GitHub)), 1280, false),
+            ("right-yes-narrow", works(&v, Some(ask::Shared::Discord)), 760, true),
+        ] {
+            let out = render(&v, &Ui { page: page.clone(), works, ..Ui::default() }, w, 820, 1.0, dark, &mut t);
+            png(&dir.join(format!("{name}.png")), w, 820, &out.picture.bgra);
+        }
     }
 
     #[test]
@@ -4289,6 +4860,47 @@ pub mod previews {
         shot(&v, "ask-nothing-picked", Page::Ask, 1280, true, None);
     }
 
+    #[test]
+    #[ignore]
+    fn unread_previews() {
+        let Some(mut t) = FontText::new() else { return };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/previews");
+        std::fs::create_dir_all(&dir).unwrap();
+        for lang in ["en", "de"] {
+            crate::i18n::speak(lang);
+            for (name, v, page) in every_state().into_iter().filter(|s| s.0.starts_with("help") || s.0 == "devices, unread") {
+                for (w, dark) in [(1280, true), (760, false)] {
+                    let ui = Ui { page: page.clone(), ..Ui::default() };
+                    let h = render(&v, &ui, w, 820, 1.0, dark, &mut t).content_h.max(820.0) as usize;
+                    let out = render(&v, &ui, w, h, 1.0, dark, &mut t);
+                    png(&dir.join(format!("un-{lang}-{}-{w}.png", name.replace(", ", "-"))), w, h, &out.picture.bgra);
+                }
+            }
+        }
+    }
+
+    /// The Store version's Settings, in every language.
+    #[test]
+    #[ignore]
+    #[cfg(not(windows))]
+    fn store_previews() {
+        let Some(mut t) = FontText::new() else {
+            eprintln!("no Inter fonts: set BT_PREVIEW_FONTS");
+            return;
+        };
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/previews");
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::store::PRETEND.with(|p| p.set(true));
+        for lang in ["en", "fr", "de", "es", "pt-br", "pl"] {
+            crate::i18n::speak(lang);
+            let v = sample(Look::default());
+            let out = render(&v, &Ui { page: Page::Settings, ..Ui::default() }, 1000, 860, 1.0, true, &mut t);
+            png(&dir.join(format!("store-settings-{lang}.png")), 1000, 860, &out.picture.bgra);
+        }
+        crate::store::PRETEND.with(|p| p.set(false));
+        crate::i18n::speak("en");
+    }
+
     /// 0.18: battery health on the device page, the charge reminder setting,
     /// updates on Settings and the banner on the devices page.
     #[test]
@@ -4412,9 +5024,133 @@ pub mod previews {
     #[test]
     #[ignore]
     fn translated_previews() {
-        for l in crate::langs::LANGS.iter().skip(1) {
-            pages_in(l.code);
+        std::thread::scope(|all| {
+            for l in crate::langs::LANGS.iter().skip(1) {
+                all.spawn(|| pages_in(l.code));
+            }
+        });
+    }
+
+    /// No text is cut or covers another, in any language, wide or at the
+    /// narrowest window, in every state of every page. Inter is a little wider
+    /// than Segoe UI: what fits here fits in Windows.
+    #[test]
+    #[ignore]
+    fn translated_texts_fit() {
+        if FontText::new().is_none() {
+            eprintln!("no Inter fonts: set BT_PREVIEW_FONTS");
+            return;
         }
+        // A thread for each language: it takes a while.
+        let bad: Vec<String> = std::thread::scope(|all| {
+            let each: Vec<_> = crate::langs::LANGS.iter().map(|l| all.spawn(|| misfits(l.code))).collect();
+            each.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    fn misfits(lang: &str) -> std::collections::BTreeSet<String> {
+        let mut t = FontText::new().unwrap();
+        crate::i18n::speak(lang);
+        let mut bad = std::collections::BTreeSet::new();
+        for (name, v, page) in every_state() {
+            // After Yes too, before and after sharing.
+            let mut shares = vec![None];
+            if name == "is this level right" {
+                shares.extend([None, Some(ask::Shared::GitHub), Some(ask::Shared::Discord)].map(|shared| works(&v, shared)));
+            }
+            for (share, (w, h)) in shares.iter().flat_map(|s| [(1280, 820), (760, 820), (760, 520)].map(|size| (s, size))) {
+                DRAWN.take();
+                let ui = Ui { page: page.clone(), works: share.clone(), ..Ui::default() };
+                render(&v, &ui, w, h, 1.0, true, &mut t);
+                let d = DRAWN.take();
+                for (i, (whole, kept, r)) in d.iter().enumerate() {
+                    // A device's own name may be cut in its box.
+                    if whole != kept && whole != "Xbox Wireless Controller" {
+                        bad.insert(format!("{lang} {name} {w}: cut to {kept:?}: {whole:?}"));
+                    }
+                    if r.x + r.w > w as f32 {
+                        bad.insert(format!("{lang} {name} {w}: off the window: {whole:?}"));
+                    }
+                    if r.x < NAV_W && r.y + r.h > h as f32 {
+                        bad.insert(format!("{lang} {name} {w}x{h}: under the window: {whole:?}"));
+                    }
+                    if r.x + r.w > NAV_W && r.x < NAV_W + PAD - 1.0 {
+                        bad.insert(format!("{lang} {name} {w}: over the menu: {whole:?}"));
+                    }
+                    for (other, _, o) in &d[i + 1..] {
+                        let (x, y) = ((r.x + r.w).min(o.x + o.w) - r.x.max(o.x), (r.y + r.h).min(o.y + o.h) - r.y.max(o.y));
+                        if x > 3.0 && y > 6.0 {
+                            bad.insert(format!("{lang} {name} {w}: {whole:?} is on {other:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        bad
+    }
+
+    fn every_state() -> Vec<(&'static str, View, Page)> {
+        let mut v = sample(Look { tray: TrayStyle::Ring, ..Look::default() });
+        v.look.start_reminder = true;
+        v.look.updates = crate::look::Updates::Ask;
+        v.overlay.on = true;
+        v.overlay.games = vec!["cs2.exe".into(), "eldenring.exe".into()];
+        v.ask = ask::sample(&v.devices);
+        v.add.found = vec![hm::Found { key: "hid:1b1c:0aff".into(), name: "Gaming KB".into(), sub: trf("{} \u{b7} not known yet", &[&tr("USB receiver")]), kind: Kind::Keyboard, added: false }];
+        let mut out = vec![("devices", v.clone(), Page::List), ("ask", v.clone(), Page::Ask), ("alerts", v.clone(), Page::Alerts), ("overlay", v.clone(), Page::Overlay), ("look", v.clone(), Page::Look), ("fix", v.clone(), Page::Fix), ("add", v.clone(), Page::Add)];
+        for sort in [crate::look::SortBy::Name, crate::look::SortBy::Mine] {
+            let mut s = v.clone();
+            s.look.sort = sort;
+            out.push(("devices, sorted", s, Page::List));
+        }
+        for d in &v.devices {
+            out.push(("device", v.clone(), Page::Device(d.key.clone())));
+        }
+        for (name, step) in [("add ready", Step::Ready), ("add listening", Step::Listening { secs_left: 28, caught: 12 }), ("add pick", Step::Pick), ("add saved", Step::Saved)] {
+            let mut a = v.clone();
+            a.add.target = Some("hid:1b1c:0aff".into());
+            a.add.candidates = vec![hm::Candidate { value: 72, title: tr("Changed when it woke up").into(), sub: trf("Seen {}, between {} and {}", &[&trf("{} times", &[&3]), &70, &72]) }];
+            a.add.step = step;
+            out.push((name, a, Page::Add));
+        }
+        let mut fresh = v.clone();
+        for d in &mut fresh.devices {
+            d.health = d.health.as_ref().map(|_| crate::health::Health::default().summary(&d.key, &d.source, v.now, v.tz));
+        }
+        out.push(("device, new", fresh, Page::Device(hm::SAMPLE_HEADSET.into())));
+        for updates in [crate::look::Updates::Off, crate::look::Updates::Ask, crate::look::Updates::Auto] {
+            let mut s = v.clone();
+            s.look.updates = updates;
+            out.push(("settings", s, Page::Settings));
+        }
+        for update in [hm::UpdateView::Ready("0.18.1".into()), hm::UpdateView::Working("0.18.1".into(), tr("Downloading")), hm::UpdateView::Failed("0.18.1".into(), crate::update::Failure::Mismatch.text())] {
+            let mut u = v.clone();
+            u.update = update;
+            out.push(("devices, update", u.clone(), Page::List));
+            out.push(("settings, update", u, Page::Settings));
+        }
+        let mut listening = v.clone();
+        listening.ask.state.listening = Some((18, 40));
+        out.push(("ask, listening", listening, Page::Ask));
+        let mut un = v.clone();
+        let (unread, help) = ask::sample_unread();
+        let key = unread[0].key.clone();
+        (un.unread, un.help) = (unread, Some(help.clone()));
+        out.push(("devices, unread", un.clone(), Page::List));
+        out.push(("help", un.clone(), Page::Help(key.clone())));
+        un.help = Some(ask::Help { can_scan: true, copied: true, device: un.unread[1].clone(), ..help.clone() });
+        out.push(("help, usb", un.clone(), Page::Help(key.clone())));
+        un.help = Some(ask::Help { can_scan: true, scanned: true, ..help.clone() });
+        out.push(("help, scanned", un.clone(), Page::Help(key.clone())));
+        un.help = Some(ask::Help { can_scan: true, listening: Some((18, 40)), ..help });
+        out.push(("help, listening", un, Page::Help(key)));
+        let (right, page) = unconfirmed(v.clone());
+        out.push(("is this level right", right, page));
+        for page in [Page::List, Page::Device("c".into())] {
+            out.push(("silent controller", super::tests::silent_pad(false), page));
+        }
+        out
     }
 
     fn pages_in(lang: &str) {

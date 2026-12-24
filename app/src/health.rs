@@ -268,8 +268,7 @@ pub fn sample(now: u32, tz: i32) -> Summary {
 // ------------------------------------------------------------------ the file
 
 pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-    Some(base.join("Voltray").join("health.tsv"))
+    Some(crate::store::data_dir()?.join("health.tsv"))
 }
 
 pub fn load(path: &Path, now: u32, tz: i32) -> Health {

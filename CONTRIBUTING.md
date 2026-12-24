@@ -5,7 +5,8 @@ Thanks for helping. The most useful things you can send:
 - **A device that isn't recognised, or shows a wrong level.** In Voltray, right-click the tray
   icon › **My device isn't recognised…**. It fills in a GitHub issue for you, without your name, PC
   name or folders.
-- **"It works on my …"** for a model the app marks *Not confirmed on this model yet*.
+- **"It works on my …"** for a model the app marks *Not confirmed on this model yet*: open the
+  device's page and answer Yes to **Is this level right?**.
 - **Code**, for a device, a fix or a translation. For anything bigger, or anything you can see on
   screen, please open an issue first, so we agree on it before you spend time on it.
 
@@ -48,7 +49,7 @@ without Windows.
 - **Online only by choice.** The only requests to the internet are for updates, off by default: a
   `GET` to GitHub's releases API once a day, and the download of a release, which runs only if its
   SHA-256 matches the one GitHub lists. G HUB and SteelSeries GG are read on 127.0.0.1 only. "Open on
-  GitHub" only opens the browser, on a click.
+  GitHub" and "Join us on Discord" only open the browser, on a click.
 - **No admin rights, no listening socket, no driver, nothing injected into games.** Programs are
   started by their full path.
 - **No real names in the code.** Tests use made-up ones (Camille, PC-CAMILLE).
@@ -76,7 +77,9 @@ gives it the tick. Never add one because it should work.
 Plain, short English, in sentence case. Every text on screen goes through `tr("…")` or
 `trf("… {} …", &[…])`; the English is the key, and each other language has it in a table of its own.
 Tests fail when a language misses a text. `cargo test translated_previews -- --ignored` draws every
-page in each of them, wide and narrow, in `app/target/previews`. Reports stay in English.
+page in each of them, wide and narrow, in `app/target/previews`, and `cargo test translated_texts_fit
+-- --ignored` says which texts are cut or cover another. Both need the Inter fonts, and Noto Sans CJK
+for Chinese. Reports stay in English.
 
 The app and both setups speak the same languages and open in Windows' own (English when it isn't
 there). To add one, say Italian (`it`):
@@ -84,10 +87,13 @@ there). To add one, say Italian (`it`):
 1. `setup/src/langs.rs`: a line in `LANGS` (a new saved number, `it`, "Italiano", its Windows id `0x10`).
 2. `app/src/it.rs`: a copy of `fr.rs`, translated; `mod it;` in `main.rs` and `crate::it::IT` in
    `TABLES` (`i18n.rs`). Months, the space before "%" and ": " are texts in it too.
+   A code with a dash takes "_" in the file's name (`pt_br.rs`). Where a word changes with the number
+   before it, write `{} [godziny|godzin]`: the first is for 2, 3, 4, 22…, the second for the rest (Polish).
 3. `setup/src/i18n.rs`: the online setup's texts, in the same way.
 4. `installer/lang/it.nsh`: a copy of `en.nsh`, translated, and its `!include` in `voltray.nsi`.
 5. `cargo test` in `app` and in `setup`: they say what's missing or too long. Then look at the
-   previews, and at the setups with `VoltraySetup.exe --snapshot DIR`.
+   previews, at the app with `voltray.exe --snapshot DIR --lang it`, and at the setups with
+   `VoltraySetup.exe --snapshot DIR`.
 
 ## Look
 

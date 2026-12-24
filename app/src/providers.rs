@@ -77,14 +77,16 @@ pub fn poll_all(api: &HidApi, state: &mut State) -> (Vec<Reading>, Vec<String>) 
     match from_ghub {
         Some(r) if !r.is_empty() => {
             // Meanwhile, learn G HUB's curve for mice that only report a voltage.
-            let (receiver, samples) =
-                guarded("Logitech", &mut log, |l| logitech::poll(api, &mut state.logitech, curves, true, l));
+            let (receiver, samples, missing) =
+                guarded("Logitech", &mut log, |l| logitech::poll(api, &mut state.logitech, curves, Some(&r), l));
             let pairs = curve::pair(&r, &samples);
             learn(state, pairs);
             // And double-check G HUB against the receiver's own estimate.
             out.extend(ghub::check(r, &receiver, &mut log));
+            // The ones G HUB doesn't have (an MX keyboard) come from their receiver.
+            out.extend(missing);
         }
-        _ => out.extend(guarded("Logitech", &mut log, |l| logitech::poll(api, &mut state.logitech, curves, false, l).0)),
+        _ => out.extend(guarded("Logitech", &mut log, |l| logitech::poll(api, &mut state.logitech, curves, None, l).0)),
     }
     out.extend(guarded("Razer", &mut log, |l| razer::poll(api, &mut state.razer, l)));
     // A headset G HUB already gives isn't asked a second time.

@@ -257,15 +257,15 @@ pub fn progress(step: Step, got: u64, total: u64) -> f32 {
     }
 }
 
-/// Lines of at most `max` wide, broken at spaces.
+/// Lines of at most `max` wide, broken where `pieces` says.
 pub fn wrap(m: &mut dyn Measure, s: &str, px: f32, weight: u16, max: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for para in s.split('\n') {
         let mut line = String::new();
-        for word in para.split(' ') {
-            let try_line = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        for (space, word) in crate::langs::pieces(para) {
+            let try_line = if space && !line.is_empty() { format!("{line} {word}") } else { format!("{line}{word}") };
             if !line.is_empty() && m.width(&try_line, px, weight) > max {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
+                lines.push(std::mem::replace(&mut line, word));
             } else {
                 line = try_line;
             }
@@ -506,7 +506,9 @@ pub mod tests {
     pub struct Approx;
     impl Measure for Approx {
         fn width(&mut self, s: &str, px: f32, weight: u16) -> f32 {
-            s.chars().count() as f32 * px * if weight >= 600 { 0.56 } else { 0.5 }
+            // Chinese characters are square: twice a letter.
+            let n: usize = s.chars().map(|c| if c >= '\u{2e80}' { 2 } else { 1 }).sum();
+            n as f32 * px * if weight >= 600 { 0.56 } else { 0.5 }
         }
     }
 

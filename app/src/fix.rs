@@ -104,7 +104,7 @@ fn rows(s: &Seen, devices: &[Device], name: impl Fn(&Reading) -> String, show: [
     }
 
     // Connected, but it doesn't say its level: a PlayStation controller on Bluetooth.
-    for r in s.readings.iter().filter(|r| r.status == Status::Silent) {
+    for r in s.readings.iter().filter(|r| r.status == Status::Silent && crate::playstation::waits_for_switch(&r.key, r.source)) {
         let asked = devices.iter().any(|d| d.key == r.key && d.asks == Some(true));
         let title = trf("{} doesn't give its level", &[&name(r)]);
         out.push(if asked {

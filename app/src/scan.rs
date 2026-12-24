@@ -268,6 +268,7 @@ pub use win::*;
 mod win {
     use super::*;
     use crate::ask::{self, Pc};
+    use crate::unread::{self, Unread};
     use crate::winutil::{get_text, set_text};
     use hidapi::{HidApi, HidDevice};
     use std::collections::HashMap;
@@ -280,8 +281,11 @@ mod win {
     /// Posted to the main window: the list is ready, or the scan moved on.
     pub const WM_SCAN: u32 = WM_APP + 7;
 
+    /// "Found on this PC", what's connected without a level, and the facts for a report.
+    type Looked = (Vec<Found>, Vec<Unread>, Pc);
+
     /// "Found on this PC", and what "My device isn't recognised" tells about it.
-    static FOUND: Mutex<Option<(Vec<Found>, Pc)>> = Mutex::new(None);
+    static FOUND: Mutex<Option<Looked>> = Mutex::new(None);
     /// Levels heard by a scan, for devices just learned.
     static SEEDS: Mutex<Vec<(String, u8)>> = Mutex::new(Vec::new());
 
@@ -308,14 +312,26 @@ mod win {
     /// List "Found on this PC" on a thread; WM_SCAN says when it's ready.
     pub fn find(hwnd: usize, added: Vec<Added>) {
         std::thread::spawn(move || {
-            let hid = HidApi::new().map(|api| crate::report::hid_list(&api)).unwrap_or_default();
-            let list = found(&added, &hid, &load());
-            *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some((list, ask::pc(hid)));
+            let api = HidApi::new().ok();
+            let hid = api.as_ref().map(crate::report::hid_list).unwrap_or_default();
+            let rules = load();
+            let list = found(&added, &hid, &rules);
+            // What's connected without a level.
+            let (mut bt, read) = crate::bluetooth::connected();
+            for b in &mut bt {
+                let Some(i) = b.ids else { continue };
+                let same = api.iter().flat_map(|a| a.device_list()).filter(|d| (d.vendor_id(), d.product_id()) == (i.vid, i.pid) && crate::report::is_bluetooth(d));
+                b.hid = same.map(|d| (d.usage_page(), d.usage())).collect();
+            }
+            let taken: Vec<(u16, u16)> = added.iter().filter_map(|a| ask::ids_for(&a.0, &hid)).collect();
+            let mut unread = unread::bluetooth(&bt, &read, &added);
+            unread.extend(unread::usb(&hid, &taken, &added, &rules));
+            *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some((list, unread, ask::pc(hid, bt)));
             post(hwnd);
         });
     }
 
-    pub fn take_found() -> Option<(Vec<Found>, Pc)> {
+    pub fn take_found() -> Option<Looked> {
         FOUND.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 

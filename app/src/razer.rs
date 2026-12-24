@@ -228,6 +228,20 @@ pub fn source(m: &Model) -> &'static str {
 pub struct Cache {
     #[cfg_attr(not(windows), allow(dead_code))]
     paths: std::collections::HashMap<u16, std::ffi::CString>,
+    /// The devices (keys) that gave a level since Voltray started.
+    seen: std::collections::HashSet<String>,
+}
+
+/// The status to show for a device that's plugged in, `answered` or not. One
+/// that gave a level before is off when it doesn't (the tray keeps its level
+/// for a while, so one missed answer changes nothing); None: never read yet.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn shown(m: &Model, cache: &mut Cache, answered: Option<(Answer, Answer)>) -> Option<Status> {
+    let now = answered.and_then(|(battery, charging)| status(m, battery, charging));
+    if matches!(now, Some(Status::Online { .. })) {
+        cache.seen.insert(key_for(m));
+    }
+    now.or_else(|| cache.seen.contains(&key_for(m)).then_some(Status::Offline))
 }
 
 #[cfg(windows)]
@@ -310,12 +324,11 @@ mod io {
                     Err(e) => errors.push(e),
                 }
             }
-            let Some((battery, charging)) = answered else {
+            if answered.is_none() {
                 cache.paths.remove(&pid);
                 log.push(format!("{} ({:04x}): no answer on interface {} ({})", m.name, pid, m.iface, errors.join("; ")));
-                continue;
-            };
-            if let Some(status) = status(m, battery, charging) {
+            }
+            if let Some(status) = shown(m, cache, answered) {
                 out.push(Reading { key: key_for(m), kind: m.kind, name: m.name.to_string(), status, source: source(m), buds: None, check: None });
             }
         }
@@ -378,6 +391,20 @@ mod tests {
         assert_eq!(status(wireless, Answer::Unreachable, Answer::Other), Some(Status::Offline));
         assert_eq!(status(wired, Answer::Value(100), Answer::NotSupported), Some(Status::Online { level: 39, charging: true }));
         assert_eq!(status(wireless, Answer::Other, Answer::Other), None);
+    }
+
+    #[test]
+    fn one_missed_answer_keeps_the_device() {
+        let (m, mut c) = (model_for(0x00C1).unwrap(), Cache::default());
+        assert_eq!(shown(m, &mut c, None), None, "never answered");
+        assert_eq!(shown(m, &mut c, Some((Answer::Other, Answer::Other))), None);
+        let on = Some(Status::Online { level: 80, charging: false });
+        assert_eq!(shown(m, &mut c, Some((Answer::Value(204), Answer::Value(0)))), on);
+        assert_eq!(shown(m, &mut c, None), Some(Status::Offline));
+        for a in [Answer::Busy, Answer::Other] {
+            assert_eq!(shown(m, &mut c, Some((a, Answer::Other))), Some(Status::Offline));
+        }
+        assert_eq!(shown(m, &mut c, Some((Answer::Value(204), Answer::Value(0)))), on);
     }
 
     #[test]

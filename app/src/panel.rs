@@ -501,6 +501,9 @@ pub fn snapshot(dir: &std::path::Path, percent: Option<u32>) -> String {
         overlay: Default::default(),
         add: AddView::default(),
         ask: Default::default(),
+        unread: Vec::new(),
+        polled: true,
+        help: None,
         update: crate::hub_model::UpdateView::None,
         show: [true; crate::model::Kind::ALL.len()],
         hide_offline: true,
@@ -516,7 +519,7 @@ pub fn snapshot(dir: &std::path::Path, percent: Option<u32>) -> String {
         let (name, scale) = (&format!("{name}-{percent}.bmp"), percent as f32 / 100.0);
         view.look.panel = if compact { PanelStyle::Compact } else { PanelStyle::Detailed };
         let mut text = GdiText::opaque(scale);
-        let p = hd::panel(&view, hover.as_ref(), None, "Updated just now", scale, dark, &mut text);
+        let p = hd::panel(&view, hover.as_ref(), None, crate::i18n::tr("Updated just now"), scale, dark, &mut text);
         text.clear();
         let (w, h) = (p.picture.w as i32, p.picture.h as i32);
         match std::fs::write(dir.join(name), bmp(w, h, &p.picture.bgra)) {

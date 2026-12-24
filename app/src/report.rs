@@ -149,10 +149,26 @@ pub fn build_from(readings: &[Reading], log: &[String], api: &HidApi, share: boo
             let _ = writeln!(s, "  {l}");
         }
     }
+    // No name or address in these, shared or not.
+    s += "\nBluetooth devices connected without a level\n------------------------------------------\n";
+    let (silent, _) = bluetooth::connected();
+    if silent.is_empty() {
+        s += "  (none)\n";
+    }
+    for b in silent {
+        let ids = b.ids.map_or("no ids".into(), |i| format!("{:04x}:{:04x}{}", i.vid, i.pid, if i.usb { "" } else { " (Bluetooth's list)" }));
+        let _ = writeln!(s, "  {ids}  {:?}  classic {} low energy {}  class {:06x}  {}", b.kind(), b.classic, b.low_energy, b.class.unwrap_or(0), b.services_line());
+    }
     s
 }
 
 fn report_path() -> PathBuf {
+    if crate::store::packaged() {
+        // What a package writes to the temp folder is only visible to itself: Notepad wouldn't find it.
+        if let Some(dir) = crate::store::data_dir() {
+            return dir.join("voltray-report.txt");
+        }
+    }
     std::env::temp_dir().join("voltray-report.txt")
 }
 

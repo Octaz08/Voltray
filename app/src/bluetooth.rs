@@ -2,6 +2,9 @@
 //! Settings > Bluetooth & devices). Windows stores it as a device property:
 //! {104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2, and whether the device is
 //! connected as {83DA6326-97A6-4088-9453-A1923F573B29} 15.
+//!
+//! AirPods and Beats also say the level of each side: `airpods.rs` hears it, and
+//! it takes the place of Windows' one here, which some of them don't even have.
 
 use crate::model::Kind;
 
@@ -22,6 +25,10 @@ pub fn kind_from_name(name: &str) -> Option<Kind> {
     let has = |needles: &[&str]| needles.iter().any(|k| n.contains(k));
     let word = |needles: &[&str]| needles.iter().any(|k| words.contains(k));
 
+    // Over the head, with one battery.
+    if has(&["airpods max"]) {
+        return Some(Kind::Headset);
+    }
     if has(&["earbud", "buds", "airpods", "freebuds", "galaxy buds", "pixel buds"]) || n.starts_with("wf-") {
         return Some(Kind::Earbuds);
     }
@@ -48,7 +55,7 @@ pub fn kind_from_name(name: &str) -> Option<Kind> {
 /// Strip the profile suffixes Windows adds to classic Bluetooth audio nodes.
 pub fn clean_name(name: &str) -> String {
     let mut s = name.trim().to_string();
-    for suffix in [" Hands-Free AG", " Hands-Free", " Avrcp Transport", " Stereo"] {
+    for suffix in [" Hands-Free AG", " Hands-Free", " Avrcp Transport", " Stereo", " - Find My"] {
         if let Some(stripped) = s.strip_suffix(suffix) {
             s = stripped.trim().to_string();
         }
@@ -57,7 +64,7 @@ pub fn clean_name(name: &str) -> String {
 }
 
 #[cfg(windows)]
-pub use io::{describe, found, poll, BtState};
+pub use io::{connected, describe, found, poll, BtState};
 
 #[cfg(windows)]
 mod io {
@@ -75,10 +82,22 @@ mod io {
     const CONNECTED: DEVPROPKEY =
         DEVPROPKEY { fmtid: GUID::from_u128(0x83da6326_97a6_4088_9453_a1923f573b29), pid: 15 };
 
+    /// The maker and product a classic Bluetooth device gives when it's paired
+    /// (DEVPKEY_Bluetooth_DeviceVID and DevicePID).
+    const BT_VID: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x2bd67d8b_8beb_48d5_87e0_6cda3428040a), pid: 7 };
+    const BT_PID: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x2bd67d8b_8beb_48d5_87e0_6cda3428040a), pid: 8 };
+
+    const BT_VID_SOURCE: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x2bd67d8b_8beb_48d5_87e0_6cda3428040a), pid: 6 };
+    /// What a classic device says it is (DEVPKEY_Bluetooth_ClassOfDevice).
+    const BT_CLASS: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0x2bd67d8b_8beb_48d5_87e0_6cda3428040a), pid: 10 };
+
     const CLASS_KEYBOARD: u128 = 0x4d36e96b_e325_11ce_bfc1_08002be10318;
     const CLASS_MOUSE: u128 = 0x4d36e96f_e325_11ce_bfc1_08002be10318;
     const CLASS_MEDIA: u128 = 0x4d36e96c_e325_11ce_bfc1_08002be10318;
     const CLASS_AUDIO_ENDPOINT: u128 = 0xc166523c_fe0c_4a94_a586_f1a80cfbbf3e;
+
+    /// AirPods and Beats that were heard: they say when they charge.
+    const AIRPODS: &str = "Bluetooth (AirPods)";
 
     #[derive(Default)]
     pub struct BtState {
@@ -87,6 +106,8 @@ mod io {
         /// (`remember`): they stay, greyed, while they're off. Paired
         /// devices never seen stay hidden.
         seen: HashSet<String>,
+        /// Hears the levels of AirPods and Beats.
+        ears: crate::airpods::Ears,
     }
 
     impl BtState {
@@ -163,6 +184,20 @@ mod io {
         }
     }
 
+    fn prop_u16(inst: u32, key: &DEVPROPKEY) -> Option<u16> {
+        match prop(inst, key)? {
+            (DEVPROP_TYPE_UINT16, b) if b.len() == 2 => Some(u16::from_le_bytes([b[0], b[1]])),
+            _ => None,
+        }
+    }
+
+    fn prop_u32(inst: u32, key: &DEVPROPKEY) -> Option<u32> {
+        match prop(inst, key)? {
+            (DEVPROP_TYPE_UINT32, b) if b.len() == 4 => Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            _ => None,
+        }
+    }
+
     fn prop_bool(inst: u32, key: &DEVPROPKEY) -> Option<bool> {
         match prop(inst, key)? {
             (DEVPROP_TYPE_BOOLEAN, b) if !b.is_empty() => Some(b[0] != 0),
@@ -235,7 +270,10 @@ mod io {
         addr: String,
         battery_id: String,
         name: String,
-        level: u8,
+        /// None: AirPods Windows has no level for.
+        level: Option<u8>,
+        /// The model of AirPods or Beats.
+        apple: Option<u16>,
         connected: bool,
         inst: u32,
     }
@@ -245,9 +283,21 @@ mod io {
         let mut found: Vec<Found> = Vec::new();
         for id in &bt {
             let Some(inst) = locate(id) else { continue };
-            let Some(level) = prop_u8(inst, &BATTERY) else { continue };
+            let level = prop_u8(inst, &BATTERY).map(|l| l.min(100));
+            let model = crate::airpods::paired_model(id).or_else(|| {
+                let vid = prop_u16(inst, &BT_VID)?;
+                crate::airpods::sound_model(vid, prop_u16(inst, &BT_PID)?)
+            });
+            if level.is_none() && model.is_none() {
+                continue;
+            }
             let Some(addr) = bt_address(id) else { continue };
-            if found.iter().any(|f| f.addr == addr) {
+            // AirPods have several nodes: one tells the model, another may have the level.
+            if let Some(f) = found.iter_mut().find(|f| f.addr == addr) {
+                f.apple = f.apple.or(model);
+                if f.level.is_none() && level.is_some() {
+                    (f.level, f.battery_id) = (level, id.to_string());
+                }
                 continue;
             }
             // The device's own node ("...\DEV_<address>") has the clean name
@@ -259,24 +309,52 @@ mod io {
                     u.starts_with(&format!("BTHENUM\\DEV_{addr}")) || u.starts_with(&format!("BTHLE\\DEV_{addr}"))
                 })
                 .and_then(|i| locate(i));
-            let connected = prop_bool(inst, &CONNECTED)
-                .or_else(|| dev_inst.and_then(|d| prop_bool(d, &CONNECTED)))
-                .unwrap_or(true);
+            let own = prop_bool(inst, &CONNECTED);
+            let device = dev_inst.and_then(|d| prop_bool(d, &CONNECTED));
+            // For AirPods the device itself knows best, not one of its services.
+            let connected = if model.is_some() { device.or(own) } else { own.or(device) }.unwrap_or(level.is_some());
             let name = dev_inst
                 .and_then(name_of)
                 .or_else(|| name_of(inst))
                 .map(|n| clean_name(&n))
                 .unwrap_or_else(|| format!("Bluetooth device {addr}"));
-            found.push(Found { addr, battery_id: id.to_string(), name, level: level.min(100), connected, inst });
+            found.push(Found { addr, battery_id: id.to_string(), name, level, apple: model, connected, inst });
         }
         found
+    }
+
+    /// For the report: connected devices that give no level, by their maker's and
+    /// product's numbers only.
+    fn no_level(ids: &[String], found: &[Found], log: &mut Vec<String>) {
+        for id in ids.iter().filter(|i| i.to_ascii_uppercase().starts_with("BTHENUM\\DEV_")) {
+            let Some(inst) = locate(id) else { continue };
+            if prop_bool(inst, &CONNECTED) != Some(true) || bt_address(id).is_some_and(|a| found.iter().any(|f| f.addr == a)) {
+                continue;
+            }
+            let hex = |key| prop_u16(inst, key).map_or_else(|| "?".to_string(), |n| format!("{n:04x}"));
+            log.push(format!("Bluetooth: {}:{} is connected, without a level", hex(&BT_VID), hex(&BT_PID)));
+        }
     }
 
     pub fn poll(state: &mut BtState, log: &mut Vec<String>) -> Vec<Reading> {
         let ids = present_ids();
         let mut out = Vec::new();
-        for f in scan(&ids) {
-            if f.connected {
+        let all = scan(&ids);
+        let pairs: Vec<(String, u16)> = all.iter().filter(|f| f.connected).filter_map(|f| Some((f.addr.clone(), f.apple?))).collect();
+        let heard = state.ears.poll(&pairs, log);
+        no_level(&ids, &all, log);
+        for f in all {
+            let own = heard.get(&f.addr).copied();
+            // Bluetooth doesn't report charging; while disconnected Windows
+            // keeps a stale value, so show the device as offline.
+            let (status, buds) = match (own, f.level) {
+                _ if !f.connected => (Status::Offline, None),
+                (Some(own), _) => own,
+                (None, Some(level)) => (Status::Online { level, charging: false }, None),
+                // On this PC, but not heard yet.
+                (None, None) => (Status::Silent, None),
+            };
+            if status != Status::Offline {
                 state.seen.insert(f.addr.clone());
             } else if !state.seen.contains(&f.addr) {
                 continue;
@@ -302,15 +380,60 @@ mod io {
                 key: format!("bt:{}", f.addr),
                 kind,
                 name: f.name,
-                // Bluetooth doesn't report charging; while disconnected Windows
-                // keeps a stale value, so show the device as offline.
-                status: if f.connected { Status::Online { level: f.level, charging: false } } else { Status::Offline },
-                source: "Bluetooth (Windows)",
-                buds: None,
+                status,
+                source: if own.is_some() || f.level.is_none() { AIRPODS } else { "Bluetooth (Windows)" },
+                buds,
                 check: None,
             });
         }
         out
+    }
+
+    /// The connected devices Windows has no level for (`unread.rs` keeps the ones
+    /// worth a card), and the names of the ones it has a level for. Only what
+    /// Windows already knows: no device is asked anything.
+    pub fn connected() -> (Vec<crate::unread::BtInfo>, Vec<String>) {
+        use crate::unread::{self, BtInfo};
+        let ids = present_ids();
+        let read = scan(&ids);
+        let mut out: Vec<BtInfo> = Vec::new();
+        for id in &ids {
+            let up = id.to_ascii_uppercase();
+            let classic = up.starts_with("BTHENUM\\DEV_");
+            if !classic && !up.starts_with("BTHLE\\DEV_") {
+                continue;
+            }
+            let (Some(addr), Some(inst)) = (bt_address(id), locate(id)) else { continue };
+            if prop_bool(inst, &CONNECTED) != Some(true) || read.iter().any(|f| f.addr == addr) {
+                continue;
+            }
+            let i = out.iter().position(|b| b.addr == addr).unwrap_or_else(|| {
+                let name = name_of(inst).map(|n| clean_name(&n)).unwrap_or_else(|| "Bluetooth".into());
+                let mut b = BtInfo { addr: addr.clone(), name, ..BtInfo::default() };
+                for s in ids.iter().filter(|s| s.len() > addr.len() && s.to_ascii_uppercase().starts_with("BTH") && s.to_ascii_uppercase().contains(&addr)) {
+                    b.ids = b.ids.or_else(|| unread::ids(s));
+                    if let Some(s) = unread::service(s, &addr).filter(|s| !b.services.contains(s)) {
+                        b.services.push(s);
+                    }
+                }
+                b.kind = prop_guid(inst, &DEVPKEY_Device_ContainerId).and_then(|c| kind_from_container(c, &ids));
+                out.push(b);
+                out.len() - 1
+            });
+            let b = &mut out[i];
+            if classic {
+                b.classic = true;
+                b.class = prop_u32(inst, &BT_CLASS);
+                if let (Some(vid), Some(pid)) = (prop_u16(inst, &BT_VID), prop_u16(inst, &BT_PID)) {
+                    // Where the number comes from (DEVPKEY_Bluetooth_DeviceVIDSource): 2 is USB's list.
+                    let usb = b.ids.map_or_else(|| prop_u8(inst, &BT_VID_SOURCE) == Some(2), |i| i.usb);
+                    b.ids = b.ids.or((vid != 0).then_some(unread::Ids { vid, pid, usb }));
+                }
+            } else {
+                b.low_energy = true;
+            }
+        }
+        (out, read.into_iter().map(|f| f.name).collect())
     }
 
     /// Lines for the diagnostics report.
@@ -319,7 +442,7 @@ mod io {
     pub fn found() -> Vec<crate::found::BtDevice> {
         scan(&present_ids())
             .into_iter()
-            .map(|f| crate::found::BtDevice { name: f.name, level: f.level, connected: f.connected })
+            .filter_map(|f| Some(crate::found::BtDevice { name: f.name, level: f.level?, connected: f.connected }))
             .collect()
     }
 
@@ -327,14 +450,14 @@ mod io {
         let ids = present_ids();
         scan(&ids)
             .into_iter()
-            .map(|f| {
-                format!(
+            .filter_map(|f| {
+                Some(format!(
                     "{:<32} {:>3}%  {}  [{}]",
                     f.name,
-                    f.level,
+                    f.level?,
                     if f.connected { "connected" } else { "disconnected" },
                     f.battery_id
-                )
+                ))
             })
             .collect()
     }
@@ -362,6 +485,7 @@ mod tests {
         assert_eq!(kind_from_name("WH-1000XM4"), Some(Kind::Headset));
         assert_eq!(kind_from_name("WF-1000XM5"), Some(Kind::Earbuds));
         assert_eq!(kind_from_name("Camille's AirPods Pro"), Some(Kind::Earbuds));
+        assert_eq!(kind_from_name("Camille's AirPods Max"), Some(Kind::Headset));
         assert_eq!(kind_from_name("Galaxy Buds2 Pro"), Some(Kind::Earbuds));
         assert_eq!(kind_from_name("JBL Flip 6 speaker"), Some(Kind::Speaker));
         assert_eq!(kind_from_name("Bose SoundLink Flex"), Some(Kind::Speaker));
@@ -371,5 +495,6 @@ mod tests {
         assert_eq!(kind_from_name("DualSense Wireless Controller"), Some(Kind::Controller));
         assert_eq!(kind_from_name("Pixel Watch"), None);
         assert_eq!(clean_name("WH-1000XM4 Hands-Free AG"), "WH-1000XM4");
+        assert_eq!(clean_name("AirPods Pro - Find My"), "AirPods Pro");
     }
 }

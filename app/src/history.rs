@@ -121,8 +121,7 @@ impl History {
 
 /// %LOCALAPPDATA%\Voltray\history.tsv
 pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(base).join("Voltray").join("history.tsv"))
+    Some(crate::store::data_dir()?.join("history.tsv"))
 }
 
 /// Load the history and write it back without the old lines.

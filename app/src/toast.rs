@@ -29,6 +29,11 @@ pub fn register() {
         // WinRT needs COM on this thread (a single-threaded apartment, as for any UI thread).
         CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
     }
+    if crate::store::packaged() {
+        // A package has its name and icon from its manifest.
+        READY.store(true, Ordering::Relaxed);
+        return;
+    }
     let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let dir = base.join("Voltray");
     let icon = dir.join("icon.png");
@@ -75,7 +80,12 @@ fn show_as(xml: &str, tag: Option<&str>, quiet: bool) -> Result<(), String> {
             toast.SetGroup(&HSTRING::from(GROUP))?;
             toast.SetSuppressPopup(quiet)?;
         }
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?.Show(&toast)
+        let notifier = if crate::store::packaged() {
+            ToastNotificationManager::CreateToastNotifier()?
+        } else {
+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?
+        };
+        notifier.Show(&toast)
     };
     run().map_err(|e| e.message().to_string())
 }
@@ -87,7 +97,8 @@ pub fn present(tag: &str) -> Option<bool> {
         return None;
     }
     let run = || -> windows::core::Result<bool> {
-        let list = ToastNotificationManager::History()?.GetHistoryWithId(&HSTRING::from(AUMID))?;
+        let history = ToastNotificationManager::History()?;
+        let list = if crate::store::packaged() { history.GetHistory()? } else { history.GetHistoryWithId(&HSTRING::from(AUMID))? };
         for i in 0..list.Size()? {
             let t = list.GetAt(i)?;
             if t.Tag()? == tag && t.Group()? == GROUP {
@@ -103,7 +114,12 @@ pub fn present(tag: &str) -> Option<bool> {
 pub fn remove(tag: &str) {
     if READY.load(Ordering::Relaxed) {
         if let Ok(h) = ToastNotificationManager::History() {
-            let _ = h.RemoveGroupedTagWithId(&HSTRING::from(tag), &HSTRING::from(GROUP), &HSTRING::from(AUMID));
+            let (tag, group) = (HSTRING::from(tag), HSTRING::from(GROUP));
+            let _ = if crate::store::packaged() {
+                h.RemoveGroupedTag(&tag, &group)
+            } else {
+                h.RemoveGroupedTagWithId(&tag, &group, &HSTRING::from(AUMID))
+            };
         }
     }
 }

@@ -275,10 +275,16 @@ pub fn autostart_seen(name: &str, settings: &str) -> Seen {
 /// True when Windows will start the app at sign-in: the Run entry exists and
 /// it hasn't been switched off in Settings or Task Manager.
 pub fn autostart_enabled() -> bool {
-    autostart_seen(RUN_VALUE, APP_KEY).choice() == Some(true)
+    if crate::store::packaged() {
+        return crate::store::autostart_enabled();
+    }
+    autostart_seen(RUN_VALUE, app_key()).choice() == Some(true)
 }
 
 pub fn set_autostart(on: bool, args: &str) -> bool {
+    if crate::store::packaged() {
+        return crate::store::set_autostart(on);
+    }
     let (key, approved, value) = (wide(RUN_KEY), wide(APPROVED_KEY), wide(RUN_VALUE));
     unsafe {
         // Clear any "disabled" mark left by Settings so the menu is the one switch.
@@ -303,7 +309,7 @@ pub fn set_autostart(on: bool, args: &str) -> bool {
 
 /// Keeps the "Start with Windows" entry pointing at this exe if it was moved.
 pub fn refresh_autostart_path(args: &str) {
-    if run_command(RUN_VALUE).is_none() {
+    if crate::store::packaged() || run_command(RUN_VALUE).is_none() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else { return };
@@ -314,11 +320,22 @@ pub fn refresh_autostart_path(args: &str) {
     }
 }
 
-pub const APP_KEY: &str = r"Software\Voltray";
+/// The normal version's settings.
+pub const NORMAL_KEY: &str = r"Software\Voltray";
+
+/// Where this copy keeps its settings, under HKCU. The Store's has a key of
+/// its own, so it never mixes with what the normal version wrote.
+pub fn app_key() -> &'static str {
+    if crate::store::packaged() {
+        r"Software\Voltray.Store"
+    } else {
+        NORMAL_KEY
+    }
+}
 
 /// A number saved under HKCU\Software\Voltray.
 pub fn get_setting(name: &str) -> Option<u32> {
-    number(APP_KEY, name)
+    number(app_key(), name)
 }
 
 fn number(key: &str, name: &str) -> Option<u32> {
@@ -341,25 +358,25 @@ fn number(key: &str, name: &str) -> Option<u32> {
 
 /// Text saved under HKCU\Software\Voltray.
 pub fn get_text(name: &str) -> Option<String> {
-    reg_text(HKEY_CURRENT_USER, APP_KEY, name)
+    reg_text(HKEY_CURRENT_USER, app_key(), name)
 }
 
 pub fn set_text(name: &str, v: &str) {
-    let (key, value, data) = (wide(APP_KEY), wide(name), wide(v));
+    let (key, value, data) = (wide(app_key()), wide(name), wide(v));
     unsafe {
         RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), REG_SZ, data.as_ptr() as *const _, (data.len() * 2) as u32);
     }
 }
 
 pub fn delete_setting(name: &str) {
-    let (key, value) = (wide(APP_KEY), wide(name));
+    let (key, value) = (wide(app_key()), wide(name));
     unsafe {
         RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr());
     }
 }
 
 pub fn set_setting(name: &str, v: u32) {
-    let (key, value) = (wide(APP_KEY), wide(name));
+    let (key, value) = (wide(app_key()), wide(name));
     unsafe {
         RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), REG_DWORD, &v as *const u32 as *const _, 4);
     }

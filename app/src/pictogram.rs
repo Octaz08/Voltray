@@ -321,7 +321,7 @@ fn cover(outline: &Points, w: usize, h: usize, mut each: impl FnMut(usize)) {
 }
 
 /// `on` without `cut`, as coverage.
-fn paint(on: &[Points], cut: &[Points], w: usize, h: usize) -> Mask {
+pub fn paint(on: &[Points], cut: &[Points], w: usize, h: usize) -> Mask {
     let mut samples = vec![false; w * h * N * N];
     on.iter().for_each(|o| cover(o, w, h, |i| samples[i] = true));
     cut.iter().for_each(|o| cover(o, w, h, |i| samples[i] = false));
